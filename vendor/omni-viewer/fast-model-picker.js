@@ -14,12 +14,15 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
 
-  const VERSION = '2.0.0';
+  const VERSION = '2.1.0';
   const STYLE_ID = 'ag-prism-fmp-css';
   const TRIGGER_SEL = '[data-testid="model-selector-trigger"]';
   const CLOSE_MS = 145;
   const SUB_CLOSE_MS = 95;
-  const TRAIL_SUP_MS = 320;
+  const HOLD_RING_MS = 110;
+  const HOLD_OPEN_MS = 420;
+  const HOLD_DRIFT_SQ = 144;
+  const POST_UP_SUP_MS = 450;
 
   const EFFORT_ORDER = { low: 1, medium: 2, med: 2, high: 3, xhigh: 4, 'extra high': 4, max: 5 };
   const EFFORT_LABELS = {
@@ -603,8 +606,10 @@
     let sub1HoverTimer = 0;
     let sub1LeaveTimer = 0;
     let sub2LeaveTimer = 0;
-    let trailSupUntil = 0;
-    let trailSupTrig = null;
+    let gesture = null;
+    let postUpSupUntil = 0;
+    let postUpSupTrig = null;
+    let periodicModeOff = false;
     let openCount = 0;
     let lastOpenMs = 0;
     let lastCloseMs = 0;
@@ -1328,16 +1333,118 @@
       }
     }
 
-    function suppressTrailing(trig) {
-      trailSupUntil = Date.now() + TRAIL_SUP_MS;
-      trailSupTrig = trig;
+    function matchTrigger(node) {
+      if (!node) return null;
+      const el = node.nodeType === 3 ? node.parentNode : node;
+      return el && typeof el.closest === 'function' ? el.closest(TRIGGER_SEL) : null;
     }
 
-    function shouldSuppressTrail(ev) {
-      if (!trailSupUntil || Date.now() > trailSupUntil) return false;
-      const t = ev.target;
-      if (!t || !trailSupTrig) return false;
-      return t === trailSupTrig || (trailSupTrig.contains && trailSupTrig.contains(t));
+    function isInsideTrigger(node, trig) {
+      if (!node || !trig) return false;
+      const el = node.nodeType === 3 ? node.parentNode : node;
+      return el === trig || (typeof trig.contains === 'function' && trig.contains(el));
+    }
+
+    function resolvePeriodicPicker() {
+      if (periodicModeOff) return null;
+      const pp = win.__agPrismPeriodicPicker;
+      if (pp && typeof pp.open === 'function') {
+        const st = typeof pp.getStatus === 'function' ? pp.getStatus() : null;
+        if (!st || (st.mode !== 'off' && st.status !== 'off' && st.status !== 'destroyed')) {
+          return { mode: 'loaded', api: pp };
+        }
+      }
+      const stub = win.__agPrismPeriodicStub;
+      if (stub) {
+        const st = typeof stub.getStatus === 'function' ? stub.getStatus() : null;
+        if (!st || (st.mode !== 'off' && st.status !== 'off' && st.status !== 'destroyed')) {
+          return { mode: 'stub', stub };
+        }
+      }
+      return null;
+    }
+
+    function dismissNativeMenu(trig) {
+      try {
+        if (!doc.querySelector('[data-testid="model-selector-panel"]')) return;
+        const ctx = readModelSelectorContext(trig || doc.querySelector(TRIGGER_SEL));
+        if (ctx && typeof ctx.setIsOpen === 'function') ctx.setIsOpen(false);
+      } catch {}
+    }
+
+    function removeHoldRing(ring) {
+      if (ring) {
+        try {
+          if (typeof ring.remove === 'function') ring.remove();
+          else {
+            if (ring.raf && win.cancelAnimationFrame) win.cancelAnimationFrame(ring.raf);
+            if (ring.el && ring.el.remove) ring.el.remove();
+          }
+        } catch {}
+      }
+      try {
+        const leftover = doc.querySelectorAll('.ag-pp-hold-ring');
+        for (let i = 0; i < leftover.length; i++) leftover[i].remove();
+      } catch {}
+    }
+
+    function spawnPeriodicHoldRing(trig) {
+      try {
+        const sy = win.__agPeriodic2dView && win.__agPeriodic2dView.__sync;
+        const sty = win.__agPeriodic2dStyle;
+        if (sy && typeof sy.spawnHoldRing === 'function' && sty) {
+          const reqRaf = typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame.bind(win) : null;
+          return sy.spawnHoldRing(doc, win, sty, trig, reqRaf, HOLD_OPEN_MS, HOLD_RING_MS);
+        }
+      } catch {}
+      return null;
+    }
+
+    function cancelGesture(keepRingCleanup) {
+      const g = gesture;
+      gesture = null;
+      if (!g) return null;
+      g.ringTm = clearTimer(g.ringTm);
+      g.holdTm = clearTimer(g.holdTm);
+      if (keepRingCleanup !== false) removeHoldRing(g.ring);
+      g.ring = null;
+      return g;
+    }
+
+    function openOrTogglePeriodic(trig, downAt) {
+      closePopup(true);
+      dismissNativeMenu(trig);
+      const pp = resolvePeriodicPicker();
+      if (!pp) return false;
+      if (pp.mode === 'loaded') {
+        try {
+          if (typeof pp.api.isOpen === 'function' && pp.api.isOpen()) {
+            pp.api.close();
+          } else {
+            pp.api.open(trig);
+          }
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      if (pp.mode === 'stub') {
+        try {
+          win.__agPeriodicPendingOpen = { trigger: trig, pointerDownAt: downAt || Date.now(), autoOpen: true };
+          if (typeof win.__agPrismSetting === 'function') {
+            win.__agPrismSetting('{"action":"request-periodic-picker","reason":"pointerdown"}');
+          }
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
+
+    function armPostUpSuppression(trig) {
+      postUpSupUntil = Date.now() + POST_UP_SUP_MS;
+      postUpSupTrig = trig || null;
     }
 
     function onWindowPointerDown(ev) {
@@ -1347,33 +1454,175 @@
       const target = ev.target;
       if (isNodeInsideMenus(target)) return;
 
-      const trig = target && target.closest ? target.closest(TRIGGER_SEL) : null;
-      if (trig) {
-        if (ev.altKey || isTriggerDisabled(trig)) return;
-        const ok = openPopup(trig);
-        if (ok) {
-          suppressTrailing(trig);
+      const trig = matchTrigger(target);
+      if (!trig) {
+        if (popupEl) closePopup(false);
+        return;
+      }
+
+      // Completely block native Base UI & duplicate document listeners on the trigger
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+
+      if (isTriggerDisabled(trig)) return;
+
+      cancelGesture();
+      const wasOpen = Boolean(popupEl);
+      if (wasOpen) closePopup(false);
+
+      const sx = Number(ev.clientX) || 0;
+      const sy = Number(ev.clientY) || 0;
+      const downAt = Date.now();
+      const pp = resolvePeriodicPicker();
+
+      if (!pp) {
+        const opened = !wasOpen ? openPopup(trig) : false;
+        gesture = {
+          trig,
+          pid: ev.pointerId,
+          sx,
+          sy,
+          downAt,
+          drifted: false,
+          longPressed: false,
+          openedOnDown: opened,
+          wasOpen,
+          ringTm: 0,
+          holdTm: 0,
+          ring: null,
+        };
+        return;
+      }
+
+      if (pp.mode === 'stub' && typeof win.__agPrismSetting === 'function') {
+        try {
+          win.__agPrismSetting('{"action":"request-periodic-picker","reason":"pointerdown"}');
+        } catch {}
+      }
+
+      const st = {
+        trig,
+        pid: ev.pointerId,
+        sx,
+        sy,
+        downAt,
+        drifted: false,
+        longPressed: false,
+        openedOnDown: false,
+        wasOpen,
+        ringTm: 0,
+        holdTm: 0,
+        ring: null,
+      };
+      gesture = st;
+
+      st.ringTm = win.setTimeout(() => {
+        if (gesture !== st || destroyed || isTriggerDisabled(trig)) return;
+        st.ringTm = 0;
+        st.ring = spawnPeriodicHoldRing(trig);
+      }, HOLD_RING_MS);
+
+      st.holdTm = win.setTimeout(() => {
+        if (gesture !== st || destroyed || isTriggerDisabled(trig)) return;
+        st.holdTm = 0;
+        st.longPressed = true;
+        removeHoldRing(st.ring);
+        st.ring = null;
+        armPostUpSuppression(trig);
+        openOrTogglePeriodic(trig, st.downAt);
+      }, HOLD_OPEN_MS);
+    }
+
+    function onWindowPointerMove(ev) {
+      if (!gesture || destroyed || gesture.longPressed || gesture.drifted) return;
+      const mx = Number(ev.clientX) || 0;
+      const my = Number(ev.clientY) || 0;
+      const dx = mx - gesture.sx;
+      const dy = my - gesture.sy;
+      if (dx * dx + dy * dy >= HOLD_DRIFT_SQ) {
+        gesture.drifted = true;
+        gesture.ringTm = clearTimer(gesture.ringTm);
+        gesture.holdTm = clearTimer(gesture.holdTm);
+        removeHoldRing(gesture.ring);
+        gesture.ring = null;
+      }
+    }
+
+    function onWindowPointerUp(ev) {
+      if (!enabled || destroyed) return;
+      if (ev.button !== undefined && ev.button !== 0) return;
+
+      const trigTarget = matchTrigger(ev.target);
+      if (!gesture) {
+        if (trigTarget) {
           ev.preventDefault();
           ev.stopImmediatePropagation();
         }
         return;
       }
 
-      if (popupEl) {
-        closePopup(false);
+      const g = cancelGesture();
+      armPostUpSuppression(g.trig);
+      if (trigTarget || isInsideTrigger(ev.target, g.trig)) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+      }
+
+      if (ev.type === 'pointerup' && !g.longPressed && !g.openedOnDown && !g.wasOpen) {
+        const inBtn = isInsideTrigger(ev.target, g.trig);
+        if (!g.drifted || inBtn) {
+          const pp = resolvePeriodicPicker();
+          if (pp && pp.mode === 'loaded' && typeof pp.api.isOpen === 'function' && pp.api.isOpen()) {
+            try { pp.api.close(true); } catch {}
+          }
+          dismissNativeMenu(g.trig);
+          openPopup(g.trig);
+        }
       }
     }
 
-    function onWindowTrailGuard(ev) {
+    function onWindowPointerCancel() {
+      const g = cancelGesture();
+      if (g) armPostUpSuppression(g.trig);
+    }
+
+    function onWindowNativeClickBlocker(ev) {
       if (!enabled || destroyed) return;
-      if (shouldSuppressTrail(ev)) {
-        ev.preventDefault();
-        ev.stopImmediatePropagation();
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+      if (ev.button !== undefined && ev.button !== 0) return;
+
+      const trig = matchTrigger(ev.target);
+      if (!trig) {
+        if (postUpSupUntil && Date.now() <= postUpSupUntil && isInsideTrigger(ev.target, postUpSupTrig)) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+        }
+        return;
+      }
+
+      // Unconditionally block native Base UI from ever receiving mousedown/mouseup/click on the trigger
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+
+      // Handle keyboard-synthesized click (Enter/Space on focused trigger button)
+      if (ev.type === 'click' && ev.detail === 0 && !gesture && (!postUpSupUntil || Date.now() > postUpSupUntil)) {
+        if (!isTriggerDisabled(trig)) openPopup(trig);
       }
     }
 
     function onWindowKeyDown(ev) {
-      if (!popupEl || destroyed) return;
+      if (destroyed) return;
+      if (!popupEl) {
+        if (enabled && (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) {
+          const trig = matchTrigger(ev.target);
+          if (trig && !isTriggerDisabled(trig)) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            openPopup(trig);
+          }
+        }
+        return;
+      }
       if (ev.key === 'Escape') {
         ev.preventDefault();
         ev.stopImmediatePropagation();
@@ -1440,15 +1689,18 @@
     }
 
     function onWindowBlur() {
+      cancelGesture();
       if (popupEl) closePopup(false);
     }
 
     ensureStyle();
     win.addEventListener('pointerdown', onWindowPointerDown, true);
-    win.addEventListener('mousedown', onWindowTrailGuard, true);
-    win.addEventListener('pointerup', onWindowTrailGuard, true);
-    win.addEventListener('mouseup', onWindowTrailGuard, true);
-    win.addEventListener('click', onWindowTrailGuard, true);
+    win.addEventListener('pointermove', onWindowPointerMove, true);
+    win.addEventListener('pointerup', onWindowPointerUp, true);
+    win.addEventListener('pointercancel', onWindowPointerCancel, true);
+    win.addEventListener('mousedown', onWindowNativeClickBlocker, true);
+    win.addEventListener('mouseup', onWindowNativeClickBlocker, true);
+    win.addEventListener('click', onWindowNativeClickBlocker, true);
     win.addEventListener('keydown', onWindowKeyDown, true);
     win.addEventListener('resize', onWindowResize, { passive: true });
     win.addEventListener('blur', onWindowBlur);
@@ -1458,7 +1710,11 @@
       sync(cfg) {
         if (destroyed) return;
         enabled = !(cfg && cfg.fastModelPicker === 'off');
-        if (!enabled && popupEl) closePopup(true);
+        periodicModeOff = Boolean(cfg && (cfg.periodicModelPicker === 'off' || cfg.periodicModelPicker === false));
+        if (!enabled) {
+          cancelGesture();
+          if (popupEl) closePopup(true);
+        }
       },
       open(trig) {
         return openPopup(trig || doc.querySelector(TRIGGER_SEL));
@@ -1476,6 +1732,7 @@
           open: Boolean(popupEl),
           sub1Open: Boolean(sub1El),
           sub2Open: Boolean(sub2El),
+          periodicLinked: Boolean(resolvePeriodicPicker()),
           openCount,
           lastOpenMs: Number(lastOpenMs.toFixed(2)),
           lastCloseMs: Number(lastCloseMs.toFixed(2)),
@@ -1484,12 +1741,15 @@
       destroy() {
         if (destroyed) return;
         destroyed = true;
+        cancelGesture();
         closePopup(true);
         win.removeEventListener('pointerdown', onWindowPointerDown, true);
-        win.removeEventListener('mousedown', onWindowTrailGuard, true);
-        win.removeEventListener('pointerup', onWindowTrailGuard, true);
-        win.removeEventListener('mouseup', onWindowTrailGuard, true);
-        win.removeEventListener('click', onWindowTrailGuard, true);
+        win.removeEventListener('pointermove', onWindowPointerMove, true);
+        win.removeEventListener('pointerup', onWindowPointerUp, true);
+        win.removeEventListener('pointercancel', onWindowPointerCancel, true);
+        win.removeEventListener('mousedown', onWindowNativeClickBlocker, true);
+        win.removeEventListener('mouseup', onWindowNativeClickBlocker, true);
+        win.removeEventListener('click', onWindowNativeClickBlocker, true);
         win.removeEventListener('keydown', onWindowKeyDown, true);
         win.removeEventListener('resize', onWindowResize);
         win.removeEventListener('blur', onWindowBlur);

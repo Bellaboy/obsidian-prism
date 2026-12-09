@@ -142,3 +142,164 @@ test('CSS_TEXT has zero :has() selectors and uses active Obsidian Prism theme va
     assert.ok(fmp.CSS_TEXT.includes(token), `expected theme token ${token}`);
   }
 });
+
+test('gesture state machine routes short-click to fast menu, long-press to periodic picker, and unconditionally blocks native click', () => {
+  const listeners = new Map();
+  const timers = [];
+  let now = 1000;
+  let periodicOpenCalls = 0;
+  let periodicOpen = false;
+  let fastOpened = 0;
+
+  const trig = {
+    nodeType: 1,
+    disabled: false,
+    getAttribute: () => null,
+    closest: (sel) => (sel === '[data-testid="model-selector-trigger"]' ? trig : null),
+    contains: (n) => n === trig,
+    getBoundingClientRect: () => ({ left: 100, top: 600, width: 120, height: 28, right: 220, bottom: 628 }),
+    ['__reactFiber$test']: {
+      memoizedProps: {
+        ...makeFixtureCtx(),
+        setSelectedModel() {},
+        setIsOpen() {},
+      },
+      return: null,
+    },
+  };
+
+  const makeEl = (tag) => {
+    const cls = new Set();
+    const attrs = new Map();
+    const el = {
+      tagName: String(tag || 'DIV').toUpperCase(),
+      nodeType: 1,
+      isConnected: true,
+      children: [],
+      style: { setProperty() {} },
+      classList: {
+        add: (...xs) => xs.forEach((x) => cls.add(x)),
+        remove: (...xs) => xs.forEach((x) => cls.delete(x)),
+        contains: (x) => cls.has(x),
+        toggle: (x, f) => (f ? cls.add(x) : cls.delete(x)),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      appendChild: (c) => { el.children.push(c); return c; },
+      insertAdjacentHTML() {},
+      addEventListener() {},
+      removeEventListener() {},
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      contains: () => false,
+      getBoundingClientRect: () => ({ width: 300, height: 260, left: 100, top: 300, right: 400, bottom: 560 }),
+      remove() { el.isConnected = false; },
+    };
+    return el;
+  };
+
+  const doc = {
+    documentElement: { getAttribute: () => 'zh-CN' },
+    title: 'Antigravity',
+    head: makeEl('head'),
+    body: {
+      appendChild(el) {
+        if (el.getAttribute('data-testid') === 'ag-fmp-popup') fastOpened += 1;
+        return el;
+      },
+    },
+    getElementById: () => null,
+    createElement: makeEl,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+
+  const win = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    __agPrismPeriodicPicker: {
+      open: () => { periodicOpenCalls += 1; periodicOpen = true; return true; },
+      close: () => { periodicOpen = false; },
+      isOpen: () => periodicOpen,
+      getStatus: () => ({ status: 'active', mode: 'on' }),
+    },
+    addEventListener: (t, fn) => {
+      if (!listeners.has(t)) listeners.set(t, []);
+      listeners.get(t).push(fn);
+    },
+    removeEventListener: () => {},
+    setTimeout: (fn, ms) => {
+      const id = timers.length + 1;
+      timers.push({ id, fn, at: now + ms, cleared: false });
+      return id;
+    },
+    clearTimeout: (id) => {
+      const t = timers.find((x) => x.id === id);
+      if (t) t.cleared = true;
+    },
+    requestAnimationFrame: (fn) => { fn(); return 1; },
+  };
+
+  const emit = (type, extra = {}) => {
+    let prevented = false;
+    let stopped = false;
+    const ev = {
+      type,
+      button: 0,
+      clientX: 110,
+      clientY: 610,
+      pointerId: 1,
+      target: trig,
+      detail: 1,
+      preventDefault: () => { prevented = true; },
+      stopImmediatePropagation: () => { stopped = true; },
+      ...extra,
+    };
+    for (const fn of listeners.get(type) || []) fn(ev);
+    return { prevented, stopped };
+  };
+
+  const runTimersUpTo = (targetNow) => {
+    now = targetNow;
+    for (const t of timers) {
+      if (!t.cleared && t.at <= now) {
+        t.cleared = true;
+        t.fn();
+      }
+    }
+  };
+
+  const inst = fmp.mountFastModelPicker({ doc, root: win });
+
+  // 1) Long-press (>= 420 ms): opens Periodic Picker, does NOT open fast menu, blocks trailing click even at 1200ms
+  const d1 = emit('pointerdown');
+  assert.equal(d1.stopped, true);
+  assert.equal(fastOpened, 0);
+  runTimersUpTo(now + 450);
+  assert.equal(periodicOpenCalls, 1);
+  assert.equal(periodicOpen, true);
+  assert.equal(fastOpened, 0);
+
+  // Release after 1200ms hold -> click MUST still be blocked and fast menu MUST stay closed
+  now += 800;
+  const u1 = emit('pointerup');
+  const m1 = emit('mouseup');
+  const c1 = emit('click');
+  assert.equal(u1.stopped, true);
+  assert.equal(m1.stopped, true);
+  assert.equal(c1.stopped, true);
+  assert.equal(fastOpened, 0);
+  assert.equal(periodicOpen, true);
+
+  // 2) Short-click (< 420 ms): closes periodic picker and opens fast menu on pointerup, blocks native click
+  emit('pointerdown');
+  runTimersUpTo(now + 80);
+  emit('pointerup');
+  const c2 = emit('click');
+  assert.equal(c2.stopped, true);
+  assert.equal(periodicOpen, false);
+  assert.equal(fastOpened, 1);
+  assert.equal(inst.isOpen(), true);
+
+  inst.destroy();
+});
