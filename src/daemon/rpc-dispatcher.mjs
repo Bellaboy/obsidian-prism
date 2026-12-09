@@ -17,6 +17,7 @@ import { handleProjectPartitionsBinding } from './project-partitions-rpc.mjs';
 import { handlePromptEnhancerBinding } from './prompt-enhancer-rpc.mjs';
 import { handleComposerDraftsBinding } from './composer-drafts-rpc.mjs';
 import { createPrismDockDispatcher } from './rpc-dock-dispatch.mjs';
+import { handleFileDeliveryAction } from './file-delivery-service.mjs';
 import { handlePrismDockBinding, REFRESH_DOCK_AI, refreshLlmCacheFromLegacy } from './prism-dock-rpc.mjs';
 
 const require = createRequire(import.meta.url);
@@ -398,8 +399,11 @@ async function handleOmniBinding(rpc, entry, payload, executionContextId) {
     result = { ok: false, error: 'omni_disabled' };
   } else {
     try {
-      const srv = await rpc.channelOrchestrator.ensureOmniServer();
-      result = await srv.handleRpcAction(action, mergedParams);
+      result = await handleFileDeliveryAction(action, mergedParams);
+      if (!result) {
+        const srv = await rpc.channelOrchestrator.ensureOmniServer();
+        result = await srv.handleRpcAction(action, mergedParams);
+      }
     } catch (err) {
       result = { ok: false, error: sanitizeSecretText(err?.message || err) };
     }

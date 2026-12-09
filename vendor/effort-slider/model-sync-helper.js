@@ -20,10 +20,10 @@
     const ariaHidden = getAttr(el, 'aria-hidden');
     if (ariaHidden === 'true' || getAttr(el, 'data-state') === 'closed') return false;
     if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) return false;
-    if (isFn(el.getBoundingClientRect)) {
+    if (!String(el.textContent || '').trim() && isFn(el.getBoundingClientRect)) {
       try {
         const rect = el.getBoundingClientRect();
-        if (rect && rect.width === 0 && rect.height === 0 && !String(el.textContent || '').trim()) return false;
+        if (rect && rect.width === 0 && rect.height === 0) return false;
       } catch {}
     }
     return true;

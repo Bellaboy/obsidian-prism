@@ -675,23 +675,64 @@ const execWithLs = async (activeLs, retry = false) => {
     };
   }
   if (params.method === 'RetrieveUserQuotaSummary') {
-    const r = await activeLs.retrieveUserQuotaSummary(!retry && params.forceRefresh ? { forceRefresh: true } : {});
-    const root = (r && r.response) || r || {};
-    const groups = Array.isArray(root.groups) ? root.groups.map((g) => ({
-      displayName: g && g.displayName,
-      description: g && g.description,
-      buckets: Array.isArray(g && g.buckets) ? g.buckets.map((b) => ({
-        bucketId: b && b.bucketId,
-        displayName: b && b.displayName,
-        description: b && b.description,
-        window: b && b.window,
-        disabled: Boolean(b && b.disabled),
-        remaining: b && b.remaining ? { case: b.remaining.case, value: b.remaining.value !== undefined ? numVal(b.remaining.value) : undefined } : undefined,
-        remainingFraction: b && b.remainingFraction,
-        remainingAmount: b && b.remainingAmount !== undefined ? numStr(b.remainingAmount) : undefined,
-        resetTime: ts(b && b.resetTime),
-      })) : [],
-    })) : [];
+    let groups = [];
+    if (typeof activeLs.retrieveUserQuotaSummary === 'function') {
+      const r = await activeLs.retrieveUserQuotaSummary(!retry && params.forceRefresh ? { forceRefresh: true } : {});
+      const root = (r && r.response) || r || {};
+      groups = Array.isArray(root.groups) ? root.groups.map((g) => ({
+        displayName: g && g.displayName,
+        description: g && g.description,
+        buckets: Array.isArray(g && g.buckets) ? g.buckets.map((b) => ({
+          bucketId: b && b.bucketId,
+          displayName: b && b.displayName,
+          description: b && b.description,
+          window: b && b.window,
+          disabled: Boolean(b && b.disabled),
+          remaining: b && b.remaining ? { case: b.remaining.case, value: b.remaining.value !== undefined ? numVal(b.remaining.value) : undefined } : undefined,
+          remainingFraction: b && b.remainingFraction,
+          remainingAmount: b && b.remainingAmount !== undefined ? numStr(b.remainingAmount) : undefined,
+          resetTime: ts(b && b.resetTime),
+        })) : [],
+      })) : [];
+    }
+    if (!groups.length && typeof g.fetch === 'function') {
+      const csrf = g.__APP_CONFIG__ && typeof g.__APP_CONFIG__.csrfToken === 'string' ? g.__APP_CONFIG__.csrfToken.trim() : '';
+      if (csrf) {
+        try {
+          const reqPayload = !retry && params.forceRefresh ? { forceRefresh: true } : {};
+          const reqOpts = {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Connect-Protocol-Version': '1',
+              'x-codeium-csrf-token': csrf,
+            },
+          };
+          reqOpts['body'] = JSON.stringify(reqPayload);
+          const resp = await g.fetch('/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary', reqOpts);
+          if (resp && resp.ok) {
+            const root = (await resp.json()) || {};
+            const respBody = (root && root.response) || root || {};
+            const rawGroups = Array.isArray(respBody.groups) ? respBody.groups : [];
+            groups = rawGroups.map((grp) => ({
+              displayName: grp && grp.displayName,
+              description: grp && grp.description,
+              buckets: Array.isArray(grp && grp.buckets) ? grp.buckets.map((b) => ({
+                bucketId: b && b.bucketId,
+                displayName: b && b.displayName,
+                description: b && b.description,
+                window: b && b.window,
+                disabled: Boolean(b && b.disabled),
+                remaining: b && b.remaining ? { case: b.remaining.case, value: b.remaining.value !== undefined ? numVal(b.remaining.value) : undefined } : undefined,
+                remainingFraction: b && b.remainingFraction,
+                remainingAmount: b && b.remainingAmount !== undefined ? numStr(b.remainingAmount) : undefined,
+                resetTime: ts(b && b.resetTime),
+              })) : [],
+            }));
+          }
+        } catch {}
+      }
+    }
     return { ok: true, data: { response: { groups } } };
   }
   if (params.method === 'GetAllCascadeTrajectories') {

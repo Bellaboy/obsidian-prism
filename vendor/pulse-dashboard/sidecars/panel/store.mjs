@@ -380,7 +380,7 @@ export class MetricsStore {
           this.quotaAt = ts;
           this.quotaDegraded = true;
           this.quotaDegradedCount = Math.min((this.quotaDegradedCount || 0) + 1, 5);
-          this.quotaDegradedRetryAfter = ts + Math.min(60000, 5000 * (2 ** (this.quotaDegradedCount - 1)));
+          this.quotaDegradedRetryAfter = ts + (quotaErr ? Math.min(30000, 5000 * (2 ** (this.quotaDegradedCount - 1))) : 5000);
           this.quotaStaleReason = quotaErr ? String(quotaErr.message || quotaErr) : 'quota_fallback';
           return;
         }

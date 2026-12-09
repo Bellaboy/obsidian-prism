@@ -32,6 +32,7 @@ const {
 } = require(path.join(ROOT_DIR, "cdp.js"));
 const im = require(path.join(ROOT_DIR, "src", "platform", "install-manifest.cjs"));
 const repoSync = require(path.join(ROOT_DIR, "src", "platform", "repo-sync.cjs"));
+const proxyInt = require(path.join(ROOT_DIR, "src", "platform", "proxy-integration.cjs"));
 const { formatInstallSelfCheckSummaryLocalized } = require(path.join(ROOT_DIR, "src", "utils", "install-summary-i18n.cjs"));
 
 function resolveDefaultPluginVersion(sourceDir = ROOT_DIR) {
@@ -1611,9 +1612,15 @@ async function installPlugin(opts = {}) {
 
   // Ensure ~/.gemini/config/config.json (including 0-byte empty file) registers `obsidian-prism` cleanly
   const registrySynced = syncHostPluginRegistry(hostConfigDir, true);
-
   const effectivePlatform = opts.platformOverride || process.platform;
   const isDefaultTarget = pathsEqual(targetDir, getDefaultPluginTargetDir(), effectivePlatform);
+  let noTunProxy = { skipped: true };
+  if (isDefaultTarget && !isAutomatedTestRuntime()) {
+    const proxyCfg = proxyInt.ensureDefaultPrismProxyConfig({ hostConfigDir, env: opts.env, homeDir: opts.homeDir });
+    const activeProxy = proxyInt.resolveActiveChromiumProxyConfig({ hostConfigDir });
+    const dllRepair = opts.repairProxy === false ? { skipped: true } : proxyInt.repairExternalWinNoTunProxy({ activeProxy, platformOverride: effectivePlatform });
+    noTunProxy = { config: proxyCfg, active: activeProxy, dllRepair };
+  }
   const hasExplicitShortcutScope = Boolean(opts.shortcutSearchDirs || opts.shortcutAdapter);
   const shouldSyncShortcuts =
     opts.syncShortcuts !== undefined
@@ -1632,6 +1639,7 @@ async function installPlugin(opts = {}) {
       shortcutAdapter: opts.shortcutAdapter,
       platformOverride: effectivePlatform,
     });
+    if (noTunProxy?.active?.enabled) proxyInt.syncAntigravityShortcutsProxyFlags({ activeProxy: noTunProxy.active, searchDirs: opts.shortcutSearchDirs || null, shortcutAdapter: opts.shortcutAdapter, platformOverride: effectivePlatform });
   }
 
   let launcher = { supported: effectivePlatform === "darwin" || effectivePlatform === "linux", created: false, appPath: null };
@@ -1827,6 +1835,7 @@ async function installPlugin(opts = {}) {
     preservedConfig,
     restoredFromBackup,
     registrySynced,
+    noTunProxy,
     shortcuts,
     launcher,
     deferredRelaunchHost,
