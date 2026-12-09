@@ -115,3 +115,141 @@ test('handleFileDeliveryAction returns null for unknown omni actions and exports
   assert.equal(unknown, null);
   assert.equal(typeof fileDeliveryClient.mountFileDeliveryClient, 'function');
 });
+
+test('isTextLikeFile and resolveDefaultOpenMode route text files to side_pane and complex files to reveal', () => {
+  const textPaths = [
+    'C:\\repo\\README.md',
+    'file:///C:/repo/notes.txt#L10-L20',
+    'C:\\repo\\train.py:42:5',
+    'C:\\repo\\config.yaml',
+    'C:\\repo\\script.ps1',
+    'C:\\repo\\Makefile',
+    'C:\\repo\\.env.local',
+  ];
+  for (const p of textPaths) {
+    assert.equal(fileDeliveryClient.isTextLikeFile(p), true, `expected text file: ${p}`);
+    assert.equal(fileDeliveryClient.resolveDefaultOpenMode(p), 'side_pane', `expected side_pane: ${p}`);
+  }
+
+  const complexPaths = [
+    'C:\\docs\\thesis.docx',
+    'C:\\docs\\legacy.doc',
+    'C:\\docs\\slides.pptx',
+    'C:\\docs\\data.xlsx',
+    'C:\\docs\\paper.pdf',
+    'C:\\img\\fig1.png',
+    'C:\\img\\photo.jpg',
+    'C:\\img\\diagram.svg',
+    'C:\\img\\preview.webp',
+    'C:\\pkg\\bundle.zip',
+  ];
+  for (const p of complexPaths) {
+    assert.equal(fileDeliveryClient.isTextLikeFile(p), false, `expected complex file: ${p}`);
+    assert.equal(fileDeliveryClient.resolveDefaultOpenMode(p), 'reveal', `expected reveal: ${p}`);
+  }
+});
+
+test('left-click and right-click context menu dispatch side_pane for text files and reveal for complex files', async () => {
+  function makeEl(tag, attrs = {}) {
+    const listeners = new Map();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      className: '',
+      textContent: '',
+      style: {},
+      isConnected: true,
+      children,
+      attrs: new Map(Object.entries(attrs)),
+      setAttribute(k, v) { this.attrs.set(k, String(v)); },
+      getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; },
+      hasAttribute(k) { return this.attrs.has(k); },
+      removeAttribute(k) { this.attrs.delete(k); },
+      appendChild(child) { child.parentElement = this; children.push(child); return child; },
+      remove() {
+        if (this.parentElement) {
+          const idx = this.parentElement.children.indexOf(this);
+          if (idx >= 0) this.parentElement.children.splice(idx, 1);
+        }
+      },
+      addEventListener(type, fn) { listeners.set(type, fn); },
+      getBoundingClientRect() { return { width: 200, height: 140, right: 200, bottom: 140 }; },
+      closest(sel) {
+        if (sel === 'a[href]' && this.tagName === 'A' && this.hasAttribute('href')) return this;
+        return null;
+      },
+      querySelectorAll() { return []; },
+      _listeners: listeners,
+    };
+    return el;
+  }
+
+  const body = makeEl('body');
+  const head = makeEl('head');
+  const winListeners = new Map();
+  const rpcCalls = [];
+  const sideOpens = [];
+
+  const doc = {
+    body,
+    head,
+    documentElement: makeEl('html'),
+    hidden: true,
+    createElement: (tag) => makeEl(tag),
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const win = {
+    innerWidth: 1280,
+    innerHeight: 720,
+    navigator: { platform: 'Win32' },
+    addEventListener(type, fn) { winListeners.set(type, fn); },
+    removeEventListener(type) { winListeners.delete(type); },
+    __agPrismOmni: {
+      openFile(fp, opts) { sideOpens.push({ fp, opts }); },
+    },
+    __agPrismOmniBridge: {
+      async call(payload) { rpcCalls.push(payload); return { ok: true }; },
+    },
+  };
+
+  const client = fileDeliveryClient.mountFileDeliveryClient({ doc, root: win });
+  try {
+    const clickHandler = winListeners.get('click');
+    const ctxHandler = winListeners.get('contextmenu');
+    assert.equal(typeof clickHandler, 'function');
+    assert.equal(typeof ctxHandler, 'function');
+
+    const mdLink = makeEl('a', { href: 'file:///C:/repo/guide.md#L12' });
+    clickHandler({ button: 0, target: mdLink, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+    assert.equal(sideOpens.length, 1);
+    assert.equal(sideOpens[0].fp, 'file:///C:/repo/guide.md#L12');
+    assert.equal(sideOpens[0].opts.mode, 'workbench');
+    assert.equal(rpcCalls.filter((c) => c.action === 'revealLocalFile').length, 0);
+
+    const docxLink = makeEl('a', { href: 'file:///C:/docs/report.docx' });
+    clickHandler({ button: 0, target: docxLink, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+    assert.equal(sideOpens.length, 1);
+    const reveals = rpcCalls.filter((c) => c.action === 'revealLocalFile');
+    assert.equal(reveals.length, 1);
+    assert.equal(reveals[0].filePath, 'file:///C:/docs/report.docx');
+
+    ctxHandler({ target: mdLink, clientX: 50, clientY: 50, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+    const mdMenu = body.children.find((c) => c.className === 'ag-fd-menu');
+    const mdActions = mdMenu.children.filter((c) => c.tagName === 'BUTTON').map((b) => ({ action: b.getAttribute('data-ag-fd-action'), text: b.textContent }));
+    assert.equal(mdActions[0].action, 'side_pane');
+    assert.ok(mdActions[0].text.includes('侧栏打开（默认）'));
+
+    ctxHandler({ target: docxLink, clientX: 50, clientY: 50, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+    const docxMenu = body.children.find((c) => c.className === 'ag-fd-menu');
+    const docxActions = docxMenu.children.filter((c) => c.tagName === 'BUTTON').map((b) => ({ action: b.getAttribute('data-ag-fd-action'), text: b.textContent }));
+    assert.equal(docxActions[0].action, 'reveal');
+    assert.ok(docxActions[0].text.includes('在资源管理器中显示（默认）'));
+  } finally {
+    client.destroy();
+  }
+});

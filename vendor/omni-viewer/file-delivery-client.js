@@ -12,12 +12,57 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
 
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const STYLE_ID = 'ag-prism-fd-css';
   const MAX_VISIBLE_DEFAULT = 4;
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const GUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
   const ABS_PATH_RE = /([A-Za-z]:[\\/](?:[^\\/\s<>"'`|?*:\r\n]+[\\/])*[^\\/\s<>"'`|?*:\r\n]+\.[A-Za-z0-9]{1,10}|file:\/\/\/[^\s)<>"']+)/i;
+
+  const TEXT_FILE_EXTS = new Set([
+    '.md', '.markdown', '.mdx', '.txt', '.text', '.log', '.rst', '.adoc', '.org', '.tex', '.bib', '.sty', '.cls',
+    '.py', '.pyw', '.pyi', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts',
+    '.java', '.kt', '.kts', '.c', '.h', '.cpp', '.cc', '.cxx', '.hpp', '.hh', '.cs', '.go', '.rs', '.rb', '.php',
+    '.swift', '.m', '.mm', '.scala', '.r', '.rmd', '.jl', '.lua', '.pl', '.pm', '.dart', '.ex', '.exs', '.erl',
+    '.hs', '.clj', '.vue', '.svelte', '.astro', '.sol', '.zig', '.nim', '.f90', '.f95', '.for', '.asm', '.s',
+    '.sh', '.bash', '.zsh', '.fish', '.ps1', '.psm1', '.psd1', '.bat', '.cmd', '.vbs',
+    '.sql', '.graphql', '.gql', '.proto', '.cmake', '.gradle', '.groovy', '.awk', '.sed',
+    '.html', '.htm', '.css', '.scss', '.sass', '.less', '.xml', '.xsl', '.xsd',
+    '.json', '.jsonc', '.json5', '.jsonl', '.ndjson', '.yaml', '.yml', '.toml', '.ini', '.cfg', '.conf',
+    '.env', '.properties', '.csv', '.tsv', '.diff', '.patch', '.lock', '.plist', '.pbtxt', '.reg', '.inf',
+  ]);
+  const TEXT_FILE_BASENAMES = new Set([
+    'readme', 'license', 'licence', 'copying', 'notice', 'changelog', 'authors', 'contributors',
+    'makefile', 'dockerfile', 'jenkinsfile', 'procfile', 'gemfile', 'rakefile', 'vagrantfile',
+    '.gitignore', '.gitattributes', '.dockerignore', '.editorconfig', '.npmrc', '.prettierrc', '.eslintrc', '.env',
+  ]);
+
+  function extractCleanBaseName(rawPath) {
+    let s = String(rawPath || '').trim();
+    if (!s) return '';
+    if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+      s = s.slice(1, -1).trim();
+    }
+    if (/^file:\/\//i.test(s)) {
+      try { s = decodeURIComponent(new URL(s).pathname || ''); } catch {}
+    }
+    s = s.replace(/[?#].*$/, '').replace(/:(\d+)(?:(?:-(\d+))|(?::\d+))?$/, '');
+    const parts = s.split(/[\\/]/).filter(Boolean);
+    return (parts[parts.length - 1] || '').toLowerCase();
+  }
+
+  function isTextLikeFile(rawPath) {
+    const base = extractCleanBaseName(rawPath);
+    if (!base) return false;
+    if (TEXT_FILE_BASENAMES.has(base) || base.startsWith('.env.')) return true;
+    const dot = base.lastIndexOf('.');
+    if (dot <= 0) return false;
+    return TEXT_FILE_EXTS.has(base.slice(dot));
+  }
+
+  function resolveDefaultOpenMode(rawPath) {
+    return isTextLikeFile(rawPath) ? 'side_pane' : 'reveal';
+  }
 
   const CSS_TEXT = [
     '.ag-fd-list{width:100%;max-width:100%;min-width:0;flex:0 0 auto;display:flex;flex-direction:column;gap:6px;margin:8px 0 6px;padding:0;box-sizing:border-box;overflow:hidden;}',
@@ -44,6 +89,7 @@
     '[data-theme="light"] .ag-fd-menu,html.vscode-light .ag-fd-menu{background:rgba(255,255,255,0.97);color:#18181b;box-shadow:0 10px 28px rgba(0,0,0,0.14);}',
     '.ag-fd-menu-hdr{font-size:11px;opacity:.65;padding:4px 8px 6px;border-bottom:1px solid rgba(128,128,128,0.18);margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px;}',
     '.ag-fd-menu-item{border:none;background:transparent;color:inherit;text-align:left;padding:7px 10px;border-radius:7px;font-size:12.5px;cursor:pointer;display:flex;align-items:center;gap:8px;width:100%;}',
+    '.ag-fd-menu-item-default{font-weight:600;}',
     '.ag-fd-menu-item:hover{background:rgba(59,130,246,0.18);}',
     '.ag-fd-toast{position:fixed;bottom:24px;right:24px;z-index:999999;padding:8px 14px;border-radius:8px;background:rgba(24,24,27,0.92);color:#fafafa;font-size:12.5px;box-shadow:0 6px 20px rgba(0,0,0,0.25);pointer-events:none;}',
   ].join('\n');
@@ -232,9 +278,12 @@
       }
     }
 
-    function triggerSidePaneOpen(filePath, rawUri, sourceEl) {
+    function triggerSidePaneOpen(filePath, rawUri, sourceEl, meta) {
       if (typeof win.__agPrismOmni?.openFile === 'function') {
-        void win.__agPrismOmni.openFile(filePath, { mode: 'workbench', rawUri });
+        const openOpts = { mode: 'workbench', rawUri };
+        if (Number.isFinite(meta?.lineStart)) openOpts.lineStart = meta.lineStart;
+        if (Number.isFinite(meta?.lineEnd)) openOpts.lineEnd = meta.lineEnd;
+        void win.__agPrismOmni.openFile(filePath, openOpts);
         return;
       }
       if (sourceEl && sourceEl.isConnected) {
@@ -242,7 +291,37 @@
         try { sourceEl.click(); } finally {
           setTimeout(() => { try { sourceEl.removeAttribute('data-ag-fd-bypass'); } catch {} }, 80);
         }
+        return;
       }
+      void triggerReveal(filePath);
+    }
+
+    function triggerPrimaryAction(targetInfo) {
+      if (!targetInfo || !targetInfo.filePath) return;
+      if (resolveDefaultOpenMode(targetInfo.filePath) === 'side_pane') {
+        triggerSidePaneOpen(targetInfo.filePath, targetInfo.rawUri, targetInfo.sourceEl, targetInfo);
+      } else {
+        void triggerReveal(targetInfo.filePath);
+      }
+    }
+
+    function buildContextMenuItems(targetInfo) {
+      const revealLabel = getRevealLabel();
+      const isSideDefault = resolveDefaultOpenMode(targetInfo.filePath) === 'side_pane';
+      if (isSideDefault) {
+        return [
+          { id: 'side_pane', label: '侧栏打开（默认）', isDefault: true, onClick: () => triggerSidePaneOpen(targetInfo.filePath, targetInfo.rawUri, targetInfo.sourceEl, targetInfo) },
+          { id: 'reveal', label: revealLabel, isDefault: false, onClick: () => triggerReveal(targetInfo.filePath) },
+          { id: 'open_default', label: '系统应用打开', isDefault: false, onClick: () => triggerDefaultOpen(targetInfo.filePath) },
+          { id: 'copy_path', label: '复制路径', isDefault: false, onClick: () => copyPath(targetInfo.filePath) },
+        ];
+      }
+      return [
+        { id: 'reveal', label: `${revealLabel}（默认）`, isDefault: true, onClick: () => triggerReveal(targetInfo.filePath) },
+        { id: 'open_default', label: '系统应用打开', isDefault: false, onClick: () => triggerDefaultOpen(targetInfo.filePath) },
+        { id: 'side_pane', label: '侧栏打开', isDefault: false, onClick: () => triggerSidePaneOpen(targetInfo.filePath, targetInfo.rawUri, targetInfo.sourceEl, targetInfo) },
+        { id: 'copy_path', label: '复制路径', isDefault: false, onClick: () => copyPath(targetInfo.filePath) },
+      ];
     }
 
     function openContextMenu(clientX, clientY, targetInfo) {
@@ -257,16 +336,12 @@
       hdr.textContent = baseName;
       menu.appendChild(hdr);
 
-      const items = [
-        { label: '默认应用打开', onClick: () => triggerDefaultOpen(targetInfo.filePath) },
-        { label: getRevealLabel(), onClick: () => triggerReveal(targetInfo.filePath) },
-        { label: '侧栏打开', onClick: () => triggerSidePaneOpen(targetInfo.filePath, targetInfo.rawUri, targetInfo.sourceEl) },
-        { label: '复制路径', onClick: () => copyPath(targetInfo.filePath) },
-      ];
+      const items = buildContextMenuItems(targetInfo);
       for (const item of items) {
         const btn = doc.createElement('button');
         btn.type = 'button';
-        btn.className = 'ag-fd-menu-item';
+        btn.className = item.isDefault ? 'ag-fd-menu-item ag-fd-menu-item-default' : 'ag-fd-menu-item';
+        btn.setAttribute('data-ag-fd-action', item.id);
         btn.textContent = item.label;
         btn.addEventListener('click', (ev) => {
           ev.preventDefault();
@@ -301,7 +376,18 @@
       const autoSpan = el.closest?.('.ag-omni-autolink[data-omni-path]');
       if (autoSpan) {
         const p = autoSpan.getAttribute('data-omni-path') || '';
-        if (p) return { filePath: p, rawUri: '', sourceEl: autoSpan, fromCard: false };
+        const ls = parseInt(autoSpan.getAttribute('data-omni-line-start') || '', 10);
+        const le = parseInt(autoSpan.getAttribute('data-omni-line-end') || '', 10);
+        if (p) {
+          return {
+            filePath: p,
+            rawUri: '',
+            sourceEl: autoSpan,
+            fromCard: false,
+            lineStart: Number.isFinite(ls) ? ls : null,
+            lineEnd: Number.isFinite(le) ? le : null,
+          };
+        }
       }
       const anchor = el.closest?.('a[href]');
       if (anchor && !anchor.hasAttribute('download')) {
@@ -392,10 +478,12 @@
       const expanded = expandedKeys.has(turnKey);
       const visible = expanded ? files : files.slice(0, MAX_VISIBLE_DEFAULT);
       for (const file of visible) {
+        const isSideDefault = resolveDefaultOpenMode(file.path) === 'side_pane';
+        const fileUri = `file:///${file.path.replace(/\\/g, '/')}`;
         const card = doc.createElement('div');
         card.className = 'ag-fd-card';
         card.setAttribute('data-ag-fd-path', file.path);
-        card.title = `${file.path}\n左键单击: ${getRevealLabel()}`;
+        card.title = `${file.path}\n左键单击: ${isSideDefault ? '侧栏打开' : getRevealLabel()}`;
 
         const left = doc.createElement('div');
         left.className = 'ag-fd-left';
@@ -422,11 +510,11 @@
         const openBtn = doc.createElement('button');
         openBtn.type = 'button';
         openBtn.className = 'ag-fd-btn';
-        openBtn.textContent = '打开';
+        openBtn.textContent = isSideDefault ? '侧栏打开' : '定位文件';
         openBtn.addEventListener('click', (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
-          void triggerDefaultOpen(file.path);
+          triggerPrimaryAction({ filePath: file.path, rawUri: fileUri, sourceEl: null });
         });
         const moreBtn = doc.createElement('button');
         moreBtn.type = 'button';
@@ -438,7 +526,7 @@
           const r = moreBtn.getBoundingClientRect();
           openContextMenu(r.right - 190, r.bottom + 4, {
             filePath: file.path,
-            rawUri: `file:///${file.path.replace(/\\/g, '/')}`,
+            rawUri: fileUri,
             sourceEl: null,
           });
         });
@@ -449,7 +537,7 @@
           if (ev.target && ev.target.closest?.('.ag-fd-split')) return;
           ev.preventDefault();
           ev.stopPropagation();
-          void triggerReveal(file.path);
+          triggerPrimaryAction({ filePath: file.path, rawUri: fileUri, sourceEl: null });
         });
         card.appendChild(left);
         card.appendChild(split);
@@ -574,7 +662,7 @@
       ev.preventDefault();
       ev.stopImmediatePropagation();
       ev.stopPropagation();
-      void triggerReveal(target.filePath);
+      triggerPrimaryAction(target);
     }
 
     function onWinContextMenuCapture(ev) {
@@ -642,5 +730,5 @@
     };
   }
 
-  return { VERSION, mountFileDeliveryClient };
+  return { VERSION, isTextLikeFile, resolveDefaultOpenMode, mountFileDeliveryClient };
 });
