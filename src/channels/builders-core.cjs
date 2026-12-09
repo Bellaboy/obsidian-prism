@@ -59,27 +59,31 @@ function createCoreChannelBuilders({ rootDir, pluginVersion, readConfig, bundleC
     const fdRel = 'vendor/omni-viewer/file-delivery-client.js';
     const fdPath = path.join(rootDir, 'vendor', 'omni-viewer', 'file-delivery-client.js');
     const hasFd = fs.existsSync(fdPath);
-    const sig = hasFd ? `${getFileSig(omniPath)}|${getFileSig(fdPath)}` : getFileSig(omniPath);
+    const fmpRel = 'vendor/omni-viewer/fast-model-picker.js';
+    const fmpPath = path.join(rootDir, 'vendor', 'omni-viewer', 'fast-model-picker.js');
+    const hasFmp = fs.existsSync(fmpPath);
+    const sigParts = [getFileSig(omniPath)];
+    if (hasFd) sigParts.push(getFileSig(fdPath));
+    if (hasFmp) sigParts.push(getFileSig(fmpPath));
+    const sig = sigParts.join('|');
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('omni');
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
       return curMem;
     }
-    const fileEntries = hasFd
-      ? [
-          { rel: 'vendor/omni-viewer/omni-client.js', fullPath: omniPath },
-          { rel: fdRel, fullPath: fdPath },
-        ]
-      : [{ rel: 'vendor/omni-viewer/omni-client.js', fullPath: omniPath }];
+    const fileEntries = [{ rel: 'vendor/omni-viewer/omni-client.js', fullPath: omniPath }];
+    if (hasFd) fileEntries.push({ rel: fdRel, fullPath: fdPath });
+    if (hasFmp) fileEntries.push({ rel: fmpRel, fullPath: fmpPath });
     return bundleCache.resolveChannelAssetsWithDiskCache({
       channelName: 'omni',
       sig,
       fileEntries,
       opts,
       compileFn: () => {
-        const minOmni = minifySingleSource(fs.readFileSync(omniPath, 'utf8'), { allowMemberProps: false });
-        const minFd = hasFd ? minifySingleSource(fs.readFileSync(fdPath, 'utf8'), { allowMemberProps: false }) : '';
-        const minCode = minFd ? `${minOmni};\n${minFd}` : minOmni;
+        const parts = [minifySingleSource(fs.readFileSync(omniPath, 'utf8'), { allowMemberProps: false })];
+        if (hasFd) parts.push(minifySingleSource(fs.readFileSync(fdPath, 'utf8'), { allowMemberProps: false }));
+        if (hasFmp) parts.push(minifySingleSource(fs.readFileSync(fmpPath, 'utf8'), { allowMemberProps: false }));
+        const minCode = parts.join(';\n');
         const codeHash = computeHash(minCode);
         return { minCode, codeHash };
       },
@@ -216,6 +220,7 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
       if (cfg.omniModule === 'off') {
         try { window.__agPrismOmni?.sync?.(cfg, serverMeta); } catch {}
         try { window.__agPrismFileDelivery?.destroy?.(); delete window.__agPrismFileDelivery; } catch {}
+        try { window.__agPrismFastModelPicker?.destroy?.(); delete window.__agPrismFastModelPicker; } catch {}
         omniStatus = 'disabled';
         return;
       }
@@ -228,6 +233,17 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
         try { window.__agPrismFileDelivery.sync(cfg); } catch {}
       } else if (window.__agPrismFileDeliveryFactory?.mountFileDeliveryClient) {
         try { window.__agPrismFileDelivery = window.__agPrismFileDeliveryFactory.mountFileDeliveryClient({ doc: document, root: window, config: cfg }); } catch {}
+      }
+      if (window.__agPrismFastModelPicker && window.__agPrismFastModelPicker.getStatus?.()?.status === 'destroyed') {
+        try { delete window.__agPrismFastModelPicker; } catch {}
+      }
+      if (window.__agPrismFastModelPicker && typeof window.__agPrismFastModelPicker.sync === 'function') {
+        try { window.__agPrismFastModelPicker.sync(cfg); } catch {}
+      } else if (window.__agPrismFastModelPickerFactory?.mountFastModelPicker) {
+        try {
+          window.__agPrismFastModelPicker = window.__agPrismFastModelPickerFactory.mountFastModelPicker({ doc: document, root: window });
+          window.__agPrismFastModelPicker.sync(cfg);
+        } catch {}
       }
     };
     if (document.documentElement) {

@@ -73,8 +73,8 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   defineSpec({
     id: 'omni', cacheFormat: 'minCode', channelNumber: 2, order: 20, tier: 'core', topLevelPack: true,
     label: 'Omni File Viewer', configKeys: ['omniModule', 'linkTarget'],
-    files: ['vendor/omni-viewer/omni-client.js', 'vendor/omni-viewer/file-delivery-client.js'], mountGlobal: '__agPrismOmni', bindingConst: 'OMNI_BINDING',
-    probeHashKey: '', probeExtraKeys: ['hasOmniBridge', 'hasOmniServerMeta'], hashMode: 'none', budgetBytes: 112 * 1024,
+    files: ['vendor/omni-viewer/omni-client.js', 'vendor/omni-viewer/file-delivery-client.js', 'vendor/omni-viewer/fast-model-picker.js'], mountGlobal: '__agPrismOmni', bindingConst: 'OMNI_BINDING',
+    probeHashKey: '', probeExtraKeys: ['hasOmniBridge', 'hasOmniServerMeta'], hashMode: 'none', budgetBytes: 136 * 1024,
     probeLines: [
       "hasOmniBridge: Boolean(window.__agPrismOmniBridge && typeof window.__agPrismOmniBridge.call === 'function')",
       'hasOmniServerMeta: Boolean(window.__agPrismOmniServerMeta && window.__agPrismOmniServerMeta.baseUrl && window.__agPrismOmniServerMeta.token)',
