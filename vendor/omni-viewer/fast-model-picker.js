@@ -1688,16 +1688,76 @@
       positionMainPopup(popupEl, activeTrigger);
     }
 
+    function stripTriggerTooltip(trig) {
+      if (!trig || typeof trig.getAttribute !== 'function') return;
+      try {
+        const tid = trig.getAttribute('data-tooltip-id');
+        if (tid !== null) {
+          if (!trig._agFmpOrigTip) trig._agFmpOrigTip = {};
+          trig._agFmpOrigTip.id = tid;
+          trig.removeAttribute('data-tooltip-id');
+        }
+        const tct = trig.getAttribute('data-tooltip-content');
+        if (tct !== null) {
+          if (!trig._agFmpOrigTip) trig._agFmpOrigTip = {};
+          trig._agFmpOrigTip.content = tct;
+          trig.removeAttribute('data-tooltip-content');
+        }
+        const ttl = trig.getAttribute('title');
+        if (ttl !== null) {
+          if (!trig._agFmpOrigTip) trig._agFmpOrigTip = {};
+          trig._agFmpOrigTip.title = ttl;
+          trig.removeAttribute('title');
+        }
+      } catch {}
+    }
+
+    function stripAllTriggerTooltips() {
+      try {
+        const nodes = doc.querySelectorAll(TRIGGER_SEL);
+        for (let i = 0; i < nodes.length; i++) stripTriggerTooltip(nodes[i]);
+      } catch {}
+    }
+
+    function restoreAllTriggerTooltips() {
+      try {
+        const nodes = doc.querySelectorAll(TRIGGER_SEL);
+        for (let i = 0; i < nodes.length; i++) {
+          const trig = nodes[i];
+          const orig = trig && trig._agFmpOrigTip;
+          if (!orig) continue;
+          if (orig.id !== undefined) trig.setAttribute('data-tooltip-id', orig.id);
+          if (orig.content !== undefined) trig.setAttribute('data-tooltip-content', orig.content);
+          if (orig.title !== undefined) trig.setAttribute('title', orig.title);
+          delete trig._agFmpOrigTip;
+        }
+      } catch {}
+    }
+
+    function onWindowTriggerHoverGuard(ev) {
+      if (!enabled || destroyed) return;
+      const trig = matchTrigger(ev.target);
+      if (!trig) return;
+      stripTriggerTooltip(trig);
+      ev.stopImmediatePropagation();
+    }
+
     function onWindowBlur() {
       cancelGesture();
       if (popupEl) closePopup(false);
     }
 
     ensureStyle();
+    stripAllTriggerTooltips();
     win.addEventListener('pointerdown', onWindowPointerDown, true);
     win.addEventListener('pointermove', onWindowPointerMove, true);
     win.addEventListener('pointerup', onWindowPointerUp, true);
     win.addEventListener('pointercancel', onWindowPointerCancel, true);
+    win.addEventListener('pointerenter', onWindowTriggerHoverGuard, true);
+    win.addEventListener('pointerover', onWindowTriggerHoverGuard, true);
+    win.addEventListener('mouseenter', onWindowTriggerHoverGuard, true);
+    win.addEventListener('mouseover', onWindowTriggerHoverGuard, true);
+    win.addEventListener('focusin', onWindowTriggerHoverGuard, true);
     win.addEventListener('mousedown', onWindowNativeClickBlocker, true);
     win.addEventListener('mouseup', onWindowNativeClickBlocker, true);
     win.addEventListener('click', onWindowNativeClickBlocker, true);
@@ -1711,8 +1771,11 @@
         if (destroyed) return;
         enabled = !(cfg && cfg.fastModelPicker === 'off');
         periodicModeOff = Boolean(cfg && (cfg.periodicModelPicker === 'off' || cfg.periodicModelPicker === false));
-        if (!enabled) {
+        if (enabled) {
+          stripAllTriggerTooltips();
+        } else {
           cancelGesture();
+          restoreAllTriggerTooltips();
           if (popupEl) closePopup(true);
         }
       },
@@ -1743,10 +1806,16 @@
         destroyed = true;
         cancelGesture();
         closePopup(true);
+        restoreAllTriggerTooltips();
         win.removeEventListener('pointerdown', onWindowPointerDown, true);
         win.removeEventListener('pointermove', onWindowPointerMove, true);
         win.removeEventListener('pointerup', onWindowPointerUp, true);
         win.removeEventListener('pointercancel', onWindowPointerCancel, true);
+        win.removeEventListener('pointerenter', onWindowTriggerHoverGuard, true);
+        win.removeEventListener('pointerover', onWindowTriggerHoverGuard, true);
+        win.removeEventListener('mouseenter', onWindowTriggerHoverGuard, true);
+        win.removeEventListener('mouseover', onWindowTriggerHoverGuard, true);
+        win.removeEventListener('focusin', onWindowTriggerHoverGuard, true);
         win.removeEventListener('mousedown', onWindowNativeClickBlocker, true);
         win.removeEventListener('mouseup', onWindowNativeClickBlocker, true);
         win.removeEventListener('click', onWindowNativeClickBlocker, true);

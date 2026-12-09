@@ -151,10 +151,13 @@ test('gesture state machine routes short-click to fast menu, long-press to perio
   let periodicOpen = false;
   let fastOpened = 0;
 
+  const trigAttrs = new Map([['data-tooltip-id', ':r6hp:']]);
   const trig = {
     nodeType: 1,
     disabled: false,
-    getAttribute: () => null,
+    getAttribute: (k) => (trigAttrs.has(k) ? trigAttrs.get(k) : null),
+    setAttribute: (k, v) => trigAttrs.set(k, String(v)),
+    removeAttribute: (k) => trigAttrs.delete(k),
     closest: (sel) => (sel === '[data-testid="model-selector-trigger"]' ? trig : null),
     contains: (n) => n === trig,
     getBoundingClientRect: () => ({ left: 100, top: 600, width: 120, height: 28, right: 220, bottom: 628 }),
@@ -211,7 +214,7 @@ test('gesture state machine routes short-click to fast menu, long-press to perio
     getElementById: () => null,
     createElement: makeEl,
     querySelector: () => null,
-    querySelectorAll: () => [],
+    querySelectorAll: (sel) => (sel === '[data-testid="model-selector-trigger"]' ? [trig] : []),
   };
 
   const win = {
@@ -271,6 +274,11 @@ test('gesture state machine routes short-click to fast menu, long-press to perio
 
   const inst = fmp.mountFastModelPicker({ doc, root: win });
 
+  // Tooltip stripped on mount and hover events blocked
+  assert.equal(trig.getAttribute('data-tooltip-id'), null);
+  assert.equal(emit('mouseover').stopped, true);
+  assert.equal(emit('pointerenter').stopped, true);
+
   // 1) Long-press (>= 420 ms): opens Periodic Picker, does NOT open fast menu, blocks trailing click even at 1200ms
   const d1 = emit('pointerdown');
   assert.equal(d1.stopped, true);
@@ -302,4 +310,5 @@ test('gesture state machine routes short-click to fast menu, long-press to perio
   assert.equal(inst.isOpen(), true);
 
   inst.destroy();
+  assert.equal(trig.getAttribute('data-tooltip-id'), ':r6hp:');
 });
