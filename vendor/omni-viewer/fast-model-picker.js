@@ -14,7 +14,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
 
-  const VERSION = '2.1.0';
+  const VERSION = '2.2.0';
   const STYLE_ID = 'ag-prism-fmp-css';
   const TRIGGER_SEL = '[data-testid="model-selector-trigger"]';
   const CLOSE_MS = 145;
@@ -53,7 +53,7 @@
     '.ag-fmp-sub{z-index:6030;min-width:160px;max-width:min(320px,calc(100vw - 16px));max-height:min(320px,calc(100dvh - 16px));transform:translate3d(var(--fmp-sub-dx,-4px),0,0) scale(0.975);transform-origin:var(--fmp-sub-origin,0% 18%);transition:opacity 95ms cubic-bezier(0.16,1,0.3,1),transform 95ms cubic-bezier(0.16,1,0.3,1);}',
     '.ag-fmp-sub.ag-fmp-sub-l2{z-index:6040;}',
     '.ag-fmp-sub.ag-fmp-sub-orch{min-width:224px;}',
-    '.ag-fmp-sub.ag-fmp-sub-usage{width:304px;max-width:min(320px,calc(100vw - 16px));}',
+    '.ag-fmp-sub.ag-fmp-sub-usage{width:max-content;min-width:214px;max-width:min(286px,calc(100vw - 16px));}',
     '.ag-fmp-sub.is-open{opacity:1;transform:translate3d(0,0,0) scale(1);pointer-events:auto;}',
     '.ag-fmp-sub.is-closing{opacity:0;transform:translate3d(var(--fmp-sub-dx,-3px),0,0) scale(0.975);pointer-events:none;transition:opacity 90ms ease-in,transform 90ms ease-in;}',
     '.ag-fmp-scroll{display:flex;flex-direction:column;gap:1px;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;}',
@@ -86,15 +86,20 @@
     '.ag-fmp-row.has-sub.is-selected:hover .ag-fmp-right-chev,.ag-fmp-row.has-sub.is-selected.is-hi .ag-fmp-right-chev{display:inline-flex;}',
     '.ag-fmp-sep{height:1px;margin:4px 0;background:linear-gradient(90deg,transparent,rgba(15,23,42,0.09) 14%,rgba(15,23,42,0.09) 86%,transparent);flex:0 0 auto;}',
     'html[data-ag-cs-theme="dark"] .ag-fmp-sep,html.dark .ag-fmp-sep,[data-theme="dark"] .ag-fmp-sep{background:var(--ag-cs-border-1,rgba(255,255,255,0.1));}',
-    '.ag-fmp-usage-list{display:flex;flex-direction:column;gap:4px;padding-bottom:2px;}',
-    '.ag-fmp-usage-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:12px;row-gap:1px;padding:4px 8px;border-radius:8px;font-size:13px;line-height:18px;}',
-    '.ag-fmp-usage-title{color:var(--foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
-    '.ag-fmp-usage-right{display:inline-flex;align-items:center;justify-content:flex-end;gap:6px;white-space:nowrap;}',
-    '.ag-fmp-usage-pct{color:var(--muted-foreground);font-variant-numeric:tabular-nums;}',
-    '.ag-fmp-usage-pct.is-warn{color:#D97706;font-weight:500;}',
-    '.ag-fmp-usage-pct.is-crit{color:#DC2626;font-weight:500;}',
-    '.ag-fmp-usage-detail{grid-column:span 2;color:var(--muted-foreground);font-size:12px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
-    '.ag-fmp-usage-empty{padding:12px 10px;text-align:center;color:var(--muted-foreground);font-size:13px;}',
+    '.ag-fmp-usage-list{display:flex;flex-direction:column;gap:2px;padding-bottom:2px;}',
+    '.ag-fmp-usage-group{display:flex;flex-direction:column;gap:1px;padding:3px 2px;}',
+    '.ag-fmp-usage-gtitle{font-size:12.5px;font-weight:600;line-height:17px;color:var(--foreground);padding:0 6px 2px;white-space:nowrap;}',
+    '.ag-fmp-usage-wrow{display:flex;align-items:center;gap:8px;padding:2px 6px;border-radius:6px;font-size:12px;line-height:17px;font-variant-numeric:tabular-nums;white-space:nowrap;}',
+    '.ag-fmp-usage-wlbl{flex:0 0 22px;color:var(--muted-foreground);font-weight:500;}',
+    '.ag-fmp-usage-reset{flex:1 1 auto;color:var(--muted-foreground);font-size:11.5px;white-space:nowrap;}',
+    '.ag-fmp-usage-right{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;flex:0 0 auto;white-space:nowrap;}',
+    '.ag-fmp-usage-pct{min-width:34px;text-align:right;color:var(--foreground);font-weight:500;font-variant-numeric:tabular-nums;}',
+    '.ag-fmp-usage-pct.is-warn{color:#D97706;font-weight:600;}',
+    '.ag-fmp-usage-pct.is-crit{color:#DC2626;font-weight:600;}',
+    '.ag-fmp-usage-sep{height:1px;margin:2px 6px;background:var(--ag-cs-border-1,rgba(15,23,42,0.08));}',
+    '.ag-fmp-usage-empty{padding:10px 8px;text-align:center;color:var(--muted-foreground);font-size:12.5px;}',
+    '[data-ag-nav-midrun-hidden="1"]{display:none!important;}',
+    '[data-testid="conversation-navigator-turn"][data-ag-nav-proxy-active="1"]>span{opacity:1!important;transform:scale(1.25);background:var(--ag-cs-accent,var(--primary,#2563EB))!important;}',
   ].join('\n');
 
   function getReactFiber(el) {
@@ -450,82 +455,203 @@
     return rows;
   }
 
-  function formatResetSubtext(resetSeconds, isZh, nowMs) {
-    const sec = Number(resetSeconds);
-    if (!Number.isFinite(sec) || sec <= 0) return '';
-    const diffSec = Math.max(0, Math.round(sec - (nowMs || Date.now()) / 1000));
-    if (diffSec < 60) return isZh ? '即将重置' : 'Resets soon';
+  function parseResetMs(raw) {
+    if (raw === null || raw === undefined || raw === '') return NaN;
+    if (typeof raw === 'number') {
+      if (!Number.isFinite(raw) || raw <= 0) return NaN;
+      return raw > 1e11 ? raw : raw * 1000;
+    }
+    const asNum = Number(raw);
+    if (Number.isFinite(asNum) && asNum > 0) return asNum > 1e11 ? asNum : asNum * 1000;
+    const parsed = Date.parse(String(raw));
+    return Number.isFinite(parsed) ? parsed : NaN;
+  }
+
+  function formatResetSubtext(resetAt, isZh, nowMs) {
+    const targetMs = parseResetMs(resetAt);
+    if (!Number.isFinite(targetMs)) return '';
+    const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const diffMs = targetMs - now;
+    if (diffMs <= 0) return isZh ? '已刷新' : 'Refreshed';
+    const diffSec = Math.max(1, Math.round(diffMs / 1000));
     const days = Math.floor(diffSec / 86400);
     const hours = Math.floor((diffSec % 86400) / 3600);
     const mins = Math.floor((diffSec % 3600) / 60);
-    if (isZh) {
-      if (days > 0) return `${days} 天 ${hours} 小时后重置`;
-      if (hours > 0) return mins > 0 ? `${hours} 小时 ${mins} 分钟后重置` : `${hours} 小时后重置`;
-      return `${mins} 分钟后重置`;
+    const eta = days > 0 ? `${days}d${hours}h` : hours > 0 ? `${hours}h${mins}m` : `${Math.max(1, mins)}m`;
+    const dt = new Date(targetMs);
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const clock = `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+    if (days > 0 || dt.getDate() !== new Date(now).getDate()) {
+      const md = `${pad2(dt.getMonth() + 1)}/${pad2(dt.getDate())}`;
+      return `${md} ${clock} (${eta})`;
     }
-    if (days > 0) return `Resets in ${days}d ${hours}h`;
-    if (hours > 0) return mins > 0 ? `Resets in ${hours}h ${mins}m` : `Resets in ${hours}h`;
-    return `Resets in ${mins}m`;
+    return `${clock} (${eta})`;
   }
 
-  function buildUsageBuckets(ctx, isZh, nowMs) {
-    const opts = Array.isArray(ctx && ctx.modelOptions) ? ctx.modelOptions : [];
-    const bucketMap = new Map();
+  function normalizeTelemetryWindow(bucket, nowMs) {
+    if (!bucket || typeof bucket !== 'object' || bucket.available === false || bucket.disabled) return null;
+    const rawReset = bucket.resetAt ?? bucket.resetTime;
+    const resetMs = parseResetMs(rawReset);
+    if (bucket.expired || (Number.isFinite(resetMs) && resetMs <= nowMs)) {
+      return { remaining: 1, pct: 100, resetAt: rawReset || null, disabled: false };
+    }
+    const rem = Number(bucket.remaining ?? bucket.remainingFraction);
+    if (!Number.isFinite(rem)) return null;
+    const clamped = Math.max(0, Math.min(1, rem));
+    return {
+      remaining: clamped,
+      pct: Math.round(clamped * 100),
+      resetAt: rawReset || null,
+      disabled: false,
+    };
+  }
 
+  function classifyUsageFamily(g) {
+    if (!g || typeof g !== 'object') return '';
+    const w = g.windows || {};
+    const hay = [
+      g.id, g.groupId, g.name, g.label, g.displayName,
+      w['5h'] && w['5h'].id, w.weekly && w.weekly.id,
+      g.fiveHour && g.fiveHour.id, g.weekly && g.weekly.id,
+    ].filter(Boolean).join(' ');
+    if (/claude|anthropic|3p|gpt|openai/i.test(hay)) return 'Claude';
+    if (/gemini|google|argon/i.test(hay)) return 'Gemini';
+    if (g.description) {
+      if (/claude|anthropic/i.test(g.description)) return 'Claude';
+      if (/gemini/i.test(g.description)) return 'Gemini';
+    }
+    return '';
+  }
+
+  function readLiveTelemetryGroups(win) {
+    if (!win || typeof win !== 'object') return null;
+    try {
+      const snap = win.__agPrismTelemetry && typeof win.__agPrismTelemetry.getLatestSnapshot === 'function'
+        ? win.__agPrismTelemetry.getLatestSnapshot()
+        : null;
+      if (snap && Array.isArray(snap.groups) && snap.groups.length) return snap.groups;
+    } catch {}
+    try {
+      const gs = win.__agPrismMetricsLast && win.__agPrismMetricsLast.qg && win.__agPrismMetricsLast.qg.gs;
+      if (Array.isArray(gs) && gs.length) return gs;
+    } catch {}
+    return null;
+  }
+
+  function buildUsageBuckets(ctx, isZh, nowMs, win) {
+    const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const teleGroups = readLiveTelemetryGroups(win);
+
+    if (teleGroups && teleGroups.length) {
+      const byFam = new Map();
+      for (let i = 0; i < teleGroups.length; i++) {
+        const g = teleGroups[i];
+        const fam = classifyUsageFamily(g);
+        if (fam !== 'Gemini' && fam !== 'Claude') continue;
+        const w5 = normalizeTelemetryWindow((g.windows && g.windows['5h']) || g.fiveHour, now);
+        const w7 = normalizeTelemetryWindow((g.windows && g.windows.weekly) || g.weekly, now);
+        const windows = [];
+        if (w5) {
+          windows.push({
+            label: '5h',
+            pct: w5.pct,
+            remainingFraction: w5.remaining,
+            resetText: w5.resetAt ? formatResetSubtext(w5.resetAt, isZh, now) : '',
+            disabled: w5.disabled,
+          });
+        }
+        if (w7) {
+          windows.push({
+            label: '7d',
+            pct: w7.pct,
+            remainingFraction: w7.remaining,
+            resetText: w7.resetAt ? formatResetSubtext(w7.resetAt, isZh, now) : '',
+            disabled: w7.disabled,
+          });
+        }
+        if (!windows.length) continue;
+        if (!byFam.has(fam)) byFam.set(fam, { title: fam, windows });
+      }
+      const ordered = [];
+      if (byFam.has('Gemini')) ordered.push(byFam.get('Gemini'));
+      if (byFam.has('Claude')) ordered.push(byFam.get('Claude'));
+      if (ordered.length) return ordered;
+    }
+
+    // Fallback when Prism telemetry has not populated yet: still keep ONLY Gemini & Claude, zero model names
+    const opts = Array.isArray(ctx && ctx.modelOptions) ? ctx.modelOptions : [];
+    const fb = new Map();
     for (let i = 0; i < opts.length; i++) {
       const opt = opts[i];
       if (!opt || !opt.quotaInfo || typeof opt.quotaInfo.remainingFraction !== 'number') continue;
-      const frac = Math.max(0, Math.min(1, opt.quotaInfo.remainingFraction));
-      const pct = Math.round(frac * 100);
-      const resetSec = opt.quotaInfo.resetTime && opt.quotaInfo.resetTime.seconds ? String(opt.quotaInfo.resetTime.seconds) : '';
-      const parsed = parseVariantFromLabel(opt.label);
-      const base = isOrchestratorOption(opt) ? 'Orchestrator' : parsed.baseName;
       const mid = String(opt.modelId || '');
-      const family = (/^gemini/i.test(base) || /^gemini/i.test(mid)) ? 'Gemini' : (/^claude/i.test(base) || /^claude/i.test(mid)) ? 'Claude' : base;
-      const bucketKey = `${family}|${pct}|${resetSec}`;
-
-      let entry = bucketMap.get(bucketKey);
-      if (!entry) {
-        entry = {
-          title: family,
-          models: [],
+      const lbl = String(opt.label || '');
+      const fam = (/^gemini/i.test(lbl) || /^gemini/i.test(mid)) ? 'Gemini' : (/^claude/i.test(lbl) || /^claude/i.test(mid)) ? 'Claude' : '';
+      if (!fam || fb.has(fam)) continue;
+      const frac = Math.max(0, Math.min(1, opt.quotaInfo.remainingFraction));
+      const resetSec = opt.quotaInfo.resetTime && opt.quotaInfo.resetTime.seconds ? String(opt.quotaInfo.resetTime.seconds) : '';
+      fb.set(fam, {
+        title: fam,
+        windows: [{
+          label: '5h',
+          pct: Math.round(frac * 100),
           remainingFraction: frac,
-          pct,
-          resetSec,
+          resetText: resetSec ? formatResetSubtext(resetSec, isZh, now) : '',
           disabled: Boolean(opt.disabled),
-        };
-        bucketMap.set(bucketKey, entry);
-      }
-      if (entry.models.indexOf(base) === -1) entry.models.push(base);
-    }
-
-    const result = [];
-    for (const entry of bucketMap.values()) {
-      const resetText = formatResetSubtext(entry.resetSec, isZh, nowMs);
-      const modelsText = entry.models.length > 1 ? entry.models.join(', ') : (entry.models[0] !== entry.title ? entry.models[0] : '');
-      const title = entry.models.length === 1 ? entry.models[0] : entry.title;
-      const detail = modelsText && resetText ? `${modelsText} · ${resetText}` : (resetText || modelsText);
-      result.push({
-        title,
-        detail,
-        pct: entry.pct,
-        remainingFraction: entry.remainingFraction,
-        disabled: entry.disabled,
+        }],
       });
     }
-    return result;
+    const out = [];
+    if (fb.has('Gemini')) out.push(fb.get('Gemini'));
+    if (fb.has('Claude')) out.push(fb.get('Claude'));
+    return out;
+  }
+
+  function isCompletedAssistantStep(step) {
+    if (!step || !step.step) return false;
+    const c = step.step.case;
+    const v = step.step.value || {};
+    if (c === 'notifyUser') return true;
+    if (c !== 'plannerResponse') return false;
+    if (Array.isArray(v.toolCalls) && v.toolCalls.length > 0) return false;
+    const txt = String(v.response || v.modifiedResponse || '').trim();
+    return txt.length > 0;
+  }
+
+  function classifyMidRunTurnSteps(steps) {
+    const midRun = new Set();
+    if (!Array.isArray(steps) || !steps.length) return midRun;
+    for (let i = 0; i < steps.length; i++) {
+      const st = steps[i];
+      if (!st || !st.step || st.step.case !== 'userInput') continue;
+      const metaIdx = st.metadata && st.metadata.sourceTrajectoryStepInfo && st.metadata.sourceTrajectoryStepInfo.stepIndex;
+      const absIdx = typeof metaIdx === 'number' ? metaIdx : i;
+      if (absIdx === 0) continue;
+      const val = st.step.value || {};
+      if (val.isQueuedMessage === true) {
+        midRun.add(absIdx);
+        continue;
+      }
+      if (i > 0) {
+        const prev = steps[i - 1];
+        if (!isCompletedAssistantStep(prev)) {
+          midRun.add(absIdx);
+        }
+      }
+    }
+    return midRun;
   }
 
   function buildQuotaRingSvg(fraction, disabled) {
     const f = Math.max(0, Math.min(1, Number(fraction) || 0));
-    const r = 6;
+    const r = 5.5;
     const c = 2 * Math.PI * r;
     const dash = (c * f).toFixed(2);
-    const color = disabled || f <= 0.1 ? '#DC2626' : f <= 0.2 ? '#D97706' : 'var(--ag-cs-accent, var(--primary, #2563EB))';
+    const color = disabled || f <= 0.15 ? '#DC2626' : f <= 0.35 ? '#D97706' : 'var(--ag-cs-accent, var(--primary, #2563EB))';
     return (
-      '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style="flex:0 0 16px;transform:rotate(-90deg);">' +
-      `<circle cx="8" cy="8" r="${r}" fill="none" stroke="currentColor" stroke-opacity="0.18" stroke-width="2"/>` +
-      `<circle cx="8" cy="8" r="${r}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-dasharray="${dash} ${c.toFixed(2)}"/>` +
+      '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" style="flex:0 0 14px;transform:rotate(-90deg);">' +
+      `<circle cx="7" cy="7" r="${r}" fill="none" stroke="currentColor" stroke-opacity="0.18" stroke-width="1.8"/>` +
+      `<circle cx="7" cy="7" r="${r}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="${dash} ${c.toFixed(2)}"/>` +
       '</svg>'
     );
   }
@@ -1087,41 +1213,64 @@
       hdr.textContent = isZh ? '用量' : 'Usage';
       sub.appendChild(hdr);
 
+      try {
+        const lastQt = win.__agPrismMetricsLast && win.__agPrismMetricsLast.qg && win.__agPrismMetricsLast.qg.qt;
+        if ((!lastQt || Date.now() - lastQt > 45000) && win.__agPrismTelemetry && typeof win.__agPrismTelemetry.refresh === 'function') {
+          win.__agPrismTelemetry.refresh();
+        }
+      } catch {}
+
       const list = doc.createElement('div');
       list.className = 'ag-fmp-scroll ag-fmp-usage-list';
-      const buckets = buildUsageBuckets(activeCtx, isZh, Date.now());
-      if (!buckets.length) {
+      const groups = buildUsageBuckets(activeCtx, isZh, Date.now(), win);
+      if (!groups.length) {
         const emp = doc.createElement('div');
         emp.className = 'ag-fmp-usage-empty';
         emp.textContent = isZh ? '暂无可用额度信息' : 'No quota information available.';
         list.appendChild(emp);
       } else {
-        for (let i = 0; i < buckets.length; i++) {
-          const b = buckets[i];
-          const item = doc.createElement('div');
-          item.className = 'ag-fmp-usage-item';
-
-          const t = doc.createElement('span');
-          t.className = 'ag-fmp-usage-title';
-          t.textContent = b.title;
-          item.appendChild(t);
-
-          const right = doc.createElement('span');
-          right.className = 'ag-fmp-usage-right';
-          const pct = doc.createElement('span');
-          pct.className = 'ag-fmp-usage-pct' + (b.pct <= 10 ? ' is-crit' : b.pct <= 20 ? ' is-warn' : '');
-          pct.textContent = isZh ? `${b.pct}% 剩余` : `${b.pct}% left`;
-          right.appendChild(pct);
-          right.insertAdjacentHTML('beforeend', buildQuotaRingSvg(b.remainingFraction, b.disabled));
-          item.appendChild(right);
-
-          if (b.detail) {
-            const det = doc.createElement('span');
-            det.className = 'ag-fmp-usage-detail';
-            det.textContent = b.detail;
-            item.appendChild(det);
+        for (let i = 0; i < groups.length; i++) {
+          if (i > 0) {
+            const sep = doc.createElement('div');
+            sep.className = 'ag-fmp-usage-sep';
+            list.appendChild(sep);
           }
-          list.appendChild(item);
+          const grp = groups[i];
+          const box = doc.createElement('div');
+          box.className = 'ag-fmp-usage-group';
+
+          const gt = doc.createElement('div');
+          gt.className = 'ag-fmp-usage-gtitle';
+          gt.textContent = grp.title;
+          box.appendChild(gt);
+
+          for (let j = 0; j < grp.windows.length; j++) {
+            const w = grp.windows[j];
+            const row = doc.createElement('div');
+            row.className = 'ag-fmp-usage-wrow';
+
+            const lbl = doc.createElement('span');
+            lbl.className = 'ag-fmp-usage-wlbl';
+            lbl.textContent = w.label;
+            row.appendChild(lbl);
+
+            const rst = doc.createElement('span');
+            rst.className = 'ag-fmp-usage-reset';
+            rst.textContent = w.resetText || (isZh ? '满额' : 'Full');
+            row.appendChild(rst);
+
+            const right = doc.createElement('span');
+            right.className = 'ag-fmp-usage-right';
+            const pct = doc.createElement('span');
+            pct.className = 'ag-fmp-usage-pct' + (w.remainingFraction <= 0.15 ? ' is-crit' : w.remainingFraction <= 0.35 ? ' is-warn' : '');
+            pct.textContent = `${w.pct}%`;
+            right.appendChild(pct);
+            right.insertAdjacentHTML('beforeend', buildQuotaRingSvg(w.remainingFraction, w.disabled));
+            row.appendChild(right);
+
+            box.appendChild(row);
+          }
+          list.appendChild(box);
         }
       }
       sub.appendChild(list);
@@ -1742,6 +1891,219 @@
       ev.stopImmediatePropagation();
     }
 
+    // ── Left Navigation Dots Filter (Complete Standalone Turns Only) & KaTeX Self-Heal ──
+    const navCache = new Map(); // convId -> { turnCount, midRun: Set<number>, fetching: boolean }
+    let navTimer = 0;
+    let navPollTimer = 0;
+    let navObs = null;
+    let observedNavEl = null;
+    let katexHealTried = false;
+
+    function readNavFiberContext(navEl) {
+      const start = getReactFiber(navEl);
+      if (!start) return null;
+      let h0d = null;
+      let navCtx = null;
+      let trajClient = null;
+      for (let f = start, s = 0; f && s < 240; f = f.return, s++) {
+        const p = f.memoizedProps;
+        if (!navCtx && p && p.value && typeof p.value === 'object' && Array.isArray(p.value.turns)) {
+          navCtx = p.value;
+        }
+        if (!h0d && f.type && f.type.name === 'H0d' && p && Array.isArray(p.turns)) {
+          h0d = p;
+        }
+        if (!trajClient && p && p.value && typeof p.value === 'object' && typeof p.value.getCascadeTrajectory === 'function') {
+          trajClient = p.value;
+        }
+        if (h0d && navCtx && trajClient) break;
+      }
+      return h0d ? { h0d, navCtx, trajClient } : null;
+    }
+
+    function applyNavDotVisibility(navEl, turns, activeIndex, midRunSet) {
+      if (!navEl || !Array.isArray(turns)) return;
+      const btns = navEl.querySelectorAll('[data-testid="conversation-navigator-turn"]');
+      const visibleIndices = [];
+      const btnByIdx = new Map();
+      for (let i = 0; i < btns.length; i++) {
+        const btn = btns[i];
+        const idx = Number(btn.getAttribute('data-turn-index'));
+        if (!Number.isFinite(idx)) continue;
+        btnByIdx.set(idx, btn);
+        const turn = turns[idx];
+        const isHidden = Boolean(turn && midRunSet && midRunSet.has(turn.startStepIndex));
+        const slot = btn.parentElement && btn.parentElement.childElementCount === 1 ? btn.parentElement : btn;
+        if (isHidden) {
+          slot.setAttribute('data-ag-nav-midrun-hidden', '1');
+        } else {
+          slot.removeAttribute('data-ag-nav-midrun-hidden');
+          visibleIndices.push(idx);
+        }
+        btn.removeAttribute('data-ag-nav-proxy-active');
+      }
+      if (typeof activeIndex === 'number' && Number.isFinite(activeIndex)) {
+        const activeTurn = turns[activeIndex];
+        if (activeTurn && midRunSet && midRunSet.has(activeTurn.startStepIndex)) {
+          let proxyIdx = -1;
+          for (let i = visibleIndices.length - 1; i >= 0; i--) {
+            if (visibleIndices[i] < activeIndex) {
+              proxyIdx = visibleIndices[i];
+              break;
+            }
+          }
+          if (proxyIdx >= 0 && btnByIdx.has(proxyIdx)) {
+            btnByIdx.get(proxyIdx).setAttribute('data-ag-nav-proxy-active', '1');
+          }
+        }
+      }
+    }
+
+    function clearNavDotFiltering() {
+      try {
+        const hidden = doc.querySelectorAll('[data-ag-nav-midrun-hidden="1"]');
+        for (let i = 0; i < hidden.length; i++) hidden[i].removeAttribute('data-ag-nav-midrun-hidden');
+        const proxy = doc.querySelectorAll('[data-ag-nav-proxy-active="1"]');
+        for (let i = 0; i < proxy.length; i++) proxy[i].removeAttribute('data-ag-nav-proxy-active');
+      } catch {}
+    }
+
+    function ensureKatexStylesheet() {
+      if (katexHealTried || destroyed || !doc || !win.CSSStyleSheet) return;
+      try {
+        const mml = doc.querySelector('.katex .katex-mathml');
+        if (!mml) return;
+        const pos = win.getComputedStyle && win.getComputedStyle(mml).position;
+        if (pos === 'absolute') {
+          katexHealTried = true;
+          return;
+        }
+        katexHealTried = true;
+        const scripts = doc.querySelectorAll('script[src]');
+        for (let i = 0; i < scripts.length; i++) {
+          const src = scripts[i].src;
+          if (!src || !/main\.js/i.test(src)) continue;
+          if (typeof win.fetch !== 'function') break;
+          win.fetch(src).then((r) => r.text()).then((txt) => {
+            if (destroyed) return;
+            const idx = txt.indexOf("h.replaceSync('/**");
+            if (idx < 0) return;
+            const qOpen = txt.indexOf("'", idx);
+            let p = qOpen + 1;
+            let raw = '';
+            while (p < txt.length) {
+              const ch = txt[p];
+              if (ch === '\\') {
+                const nxt = txt[p + 1];
+                if (nxt === 'n') raw += '\n';
+                else if (nxt === 't') raw += '\t';
+                else if (nxt === 'r') raw += '\r';
+                else raw += nxt;
+                p += 2;
+                continue;
+              }
+              if (ch === "'") break;
+              raw += ch;
+              p++;
+            }
+            if (raw.includes('.katex-mathml') && raw.length > 10000 && doc.adoptedStyleSheets) {
+              const sh = new win.CSSStyleSheet();
+              sh.replaceSync(raw);
+              sh.__agKatexRestored = 1;
+              doc.adoptedStyleSheets = Array.from(doc.adoptedStyleSheets).concat(sh);
+            }
+          }).catch(() => {});
+          break;
+        }
+      } catch {}
+    }
+
+    function syncConversationNavigators() {
+      if (destroyed || !enabled) return;
+      ensureKatexStylesheet();
+      let navs;
+      try {
+        navs = doc.querySelectorAll('[data-testid="conversation-navigator"]');
+      } catch {
+        return;
+      }
+      if (!navs || !navs.length) return;
+
+      const primaryNav = navs[0];
+      if (primaryNav !== observedNavEl && typeof win.MutationObserver === 'function') {
+        if (navObs) { try { navObs.disconnect(); } catch {} navObs = null; }
+        observedNavEl = primaryNav;
+        try {
+          navObs = new win.MutationObserver(() => scheduleNavSync(90));
+          navObs.observe(primaryNav, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-current', 'data-active'] });
+        } catch {}
+      }
+
+      for (let i = 0; i < navs.length; i++) {
+        const navEl = navs[i];
+        const ctx = readNavFiberContext(navEl);
+        if (!ctx || !ctx.h0d) continue;
+        const convId = String(ctx.h0d.conversationId || '');
+        const turns = ctx.h0d.turns || [];
+        const activeIdx = ctx.navCtx ? ctx.navCtx.activeIndex : undefined;
+        if (!convId || !turns.length) continue;
+
+        let entry = navCache.get(convId);
+        if (!entry) {
+          entry = { turnCount: -1, midRun: new Set(), fetching: false };
+          navCache.set(convId, entry);
+        }
+
+        // Fast synchronous pass from currently mounted trajectorySlice.stepsInSlice
+        const sliceSteps = ctx.h0d.trajectorySlice && ctx.h0d.trajectorySlice.stepsInSlice;
+        if (Array.isArray(sliceSteps) && sliceSteps.length) {
+          const liveMid = classifyMidRunTurnSteps(sliceSteps);
+          for (const idx of liveMid) entry.midRun.add(idx);
+        }
+
+        applyNavDotVisibility(navEl, turns, activeIdx, entry.midRun);
+
+        // Full trajectory pass (cached per convId + turnCount) so older historical turns also filter accurately
+        if (entry.turnCount !== turns.length && !entry.fetching && ctx.trajClient && typeof ctx.trajClient.getCascadeTrajectory === 'function') {
+          entry.fetching = true;
+          const targetCount = turns.length;
+          ctx.trajClient.getCascadeTrajectory({ cascadeId: convId }).then((res) => {
+            entry.fetching = false;
+            if (destroyed) return;
+            const allSteps = (res && res.trajectory && res.trajectory.steps) || (res && res.steps) || [];
+            if (allSteps.length) {
+              entry.midRun = classifyMidRunTurnSteps(allSteps);
+              entry.turnCount = targetCount;
+              if (navEl.isConnected) {
+                const fresh = readNavFiberContext(navEl);
+                applyNavDotVisibility(
+                  navEl,
+                  (fresh && fresh.h0d && fresh.h0d.turns) || turns,
+                  fresh && fresh.navCtx ? fresh.navCtx.activeIndex : activeIdx,
+                  entry.midRun
+                );
+              }
+            }
+          }).catch(() => {
+            entry.fetching = false;
+          });
+        }
+      }
+    }
+
+    function scheduleNavSync(delayMs) {
+      if (destroyed || !enabled) return;
+      navTimer = clearTimer(navTimer);
+      navTimer = win.setTimeout(() => {
+        navTimer = 0;
+        syncConversationNavigators();
+      }, delayMs || 120);
+    }
+
+    function onWindowPopState() {
+      scheduleNavSync(220);
+    }
+
     function onWindowBlur() {
       cancelGesture();
       if (popupEl) closePopup(false);
@@ -1749,6 +2111,12 @@
 
     ensureStyle();
     stripAllTriggerTooltips();
+    scheduleNavSync(200);
+    if (typeof win.setInterval === 'function') {
+      navPollTimer = win.setInterval(() => {
+        if (!destroyed && enabled) syncConversationNavigators();
+      }, 2000);
+    }
     win.addEventListener('pointerdown', onWindowPointerDown, true);
     win.addEventListener('pointermove', onWindowPointerMove, true);
     win.addEventListener('pointerup', onWindowPointerUp, true);
@@ -1763,6 +2131,7 @@
     win.addEventListener('click', onWindowNativeClickBlocker, true);
     win.addEventListener('keydown', onWindowKeyDown, true);
     win.addEventListener('resize', onWindowResize, { passive: true });
+    win.addEventListener('popstate', onWindowPopState);
     win.addEventListener('blur', onWindowBlur);
 
     return {
@@ -1773,11 +2142,16 @@
         periodicModeOff = Boolean(cfg && (cfg.periodicModelPicker === 'off' || cfg.periodicModelPicker === false));
         if (enabled) {
           stripAllTriggerTooltips();
+          scheduleNavSync(120);
         } else {
           cancelGesture();
           restoreAllTriggerTooltips();
+          clearNavDotFiltering();
           if (popupEl) closePopup(true);
         }
+      },
+      syncNav() {
+        syncConversationNavigators();
       },
       open(trig) {
         return openPopup(trig || doc.querySelector(TRIGGER_SEL));
@@ -1805,6 +2179,14 @@
         if (destroyed) return;
         destroyed = true;
         cancelGesture();
+        navTimer = clearTimer(navTimer);
+        if (navPollTimer && typeof win.clearInterval === 'function') {
+          try { win.clearInterval(navPollTimer); } catch {}
+          navPollTimer = 0;
+        }
+        if (navObs) { try { navObs.disconnect(); } catch {} navObs = null; }
+        observedNavEl = null;
+        clearNavDotFiltering();
         closePopup(true);
         restoreAllTriggerTooltips();
         win.removeEventListener('pointerdown', onWindowPointerDown, true);
@@ -1821,6 +2203,7 @@
         win.removeEventListener('click', onWindowNativeClickBlocker, true);
         win.removeEventListener('keydown', onWindowKeyDown, true);
         win.removeEventListener('resize', onWindowResize);
+        win.removeEventListener('popstate', onWindowPopState);
         win.removeEventListener('blur', onWindowBlur);
         try {
           const st = doc.getElementById(STYLE_ID);
@@ -1838,6 +2221,8 @@
     buildMainMenuModel,
     buildPlannerFamilies,
     buildUsageBuckets,
+    classifyMidRunTurnSteps,
+    isCompletedAssistantStep,
     parseVariantFromLabel,
     formatEffortLabel,
     formatResetSubtext,

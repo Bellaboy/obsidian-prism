@@ -111,20 +111,69 @@ test('buildMainMenuModel matches native grouping, active effort, default Medium,
   assert.equal(rows[2].plannerFamilies.length, 3);
 });
 
-test('buildUsageBuckets deduplicates shared quota pools and formats reset time', () => {
+test('buildUsageBuckets unifies with Prism telemetry (5h + 7d + refresh time) and keeps only Gemini & Claude without model lists', () => {
   const ctx = makeFixtureCtx();
-  const nowMs = (1796845157 - 3600 * 2 - 60 * 15) * 1000;
-  const bucketsZh = fmp.buildUsageBuckets(ctx, true, nowMs);
+  const nowMs = Date.parse('2026-12-10T01:47:34.000Z');
+  const mockWin = {
+    __agPrismMetricsLast: {
+      qg: {
+        qt: nowMs,
+        gs: [
+          {
+            id: 'gemini',
+            name: 'Gemini Models',
+            description: 'Models within this group: Gemini 4 Neon, Gemini 4 Carbon',
+            windows: {
+              '5h': { available: true, remaining: 0.8646, resetAt: '2026-12-10T05:39:17.000Z' },
+              weekly: { available: true, remaining: 0.5661, resetAt: '2026-12-16T09:39:17.000Z' },
+            },
+          },
+          {
+            id: '3p',
+            name: 'Claude and GPT models',
+            description: 'Models within this group: Claude Opus 5.5, Claude Sonnet 5.5',
+            windows: {
+              '5h': { available: true, remaining: 1, resetAt: null },
+              weekly: { available: true, remaining: 1, resetAt: null },
+            },
+          },
+        ],
+      },
+    },
+  };
 
-  assert.equal(bucketsZh.length, 2); // Gemini (+ Gemini-based Orchestrator) & Claude
-  const gemini = bucketsZh.find((b) => b.title === 'Gemini');
-  assert.ok(gemini);
-  assert.equal(gemini.pct, 61);
-  assert.match(gemini.detail, /2 小时 15 分钟后重置/);
+  const groups = fmp.buildUsageBuckets(ctx, true, nowMs, mockWin);
+  assert.deepEqual(groups.map((g) => g.title), ['Gemini', 'Claude']);
+  assert.equal(groups[0].windows.length, 2);
+  assert.equal(groups[0].windows[0].label, '5h');
+  assert.equal(groups[0].windows[0].pct, 86);
+  assert.match(groups[0].windows[0].resetText, /\d{2}:\d{2}\s*\(3h51m\)/);
+  assert.equal(groups[0].windows[1].label, '7d');
+  assert.equal(groups[0].windows[1].pct, 57);
+  assert.match(groups[0].windows[1].resetText, /\d{2}\/\d{2}\s+\d{2}:\d{2}\s*\(6d7h\)/);
+  assert.equal(groups[1].windows[0].pct, 100);
+  assert.equal(groups[1].windows[0].resetText, '');
 
-  const bucketsEn = fmp.buildUsageBuckets(ctx, false, nowMs);
-  const geminiEn = bucketsEn.find((b) => b.title === 'Gemini');
-  assert.match(geminiEn.detail, /Resets in 2h 15m/);
+  // Ensure no individual model names leak anywhere
+  const serialized = JSON.stringify(groups);
+  assert.equal(/Neon|Carbon|Hydrogen|Opus|Sonnet|Orchestrator/i.test(serialized), false);
+});
+
+test('classifyMidRunTurnSteps filters mid-run appended messages while keeping complete standalone turns', () => {
+  const steps = [
+    { step: { case: 'userInput', value: { userResponse: 'turn 0' } } },
+    { step: { case: 'plannerResponse', value: { response: 'done 0', toolCalls: [] } } },
+    { step: { case: 'userInput', value: { userResponse: 'turn 1 complete' } } },
+    { step: { case: 'plannerResponse', value: { response: 'working...', toolCalls: [{ id: '1' }] } } },
+    { step: { case: 'runCommand', value: {} } },
+    { step: { case: 'userInput', value: { userResponse: 'mid-run appended 1' } } },
+    { step: { case: 'systemMessage', value: {} } },
+    { step: { case: 'userInput', value: { userResponse: 'mid-run appended 2' } } },
+    { step: { case: 'plannerResponse', value: { response: 'final done', toolCalls: [] } } },
+    { step: { case: 'userInput', value: { userResponse: 'turn 2 complete' } } },
+  ];
+  const mid = fmp.classifyMidRunTurnSteps(steps);
+  assert.deepEqual(Array.from(mid).sort((a, b) => a - b), [5, 7]);
 });
 
 test('CSS_TEXT has zero :has() selectors and uses active Obsidian Prism theme variables', () => {
