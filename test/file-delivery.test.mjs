@@ -177,6 +177,7 @@ test('left-click and right-click context menu dispatch side_pane for text files 
       getBoundingClientRect() { return { width: 200, height: 140, right: 200, bottom: 140 }; },
       closest(sel) {
         if (sel === 'a[href]' && this.tagName === 'A' && this.hasAttribute('href')) return this;
+        if (sel === '.ag-fd-card' && this.className.split(/\s+/).includes('ag-fd-card')) return this;
         return null;
       },
       querySelectorAll() { return []; },
@@ -249,7 +250,33 @@ test('left-click and right-click context menu dispatch side_pane for text files 
     const docxActions = docxMenu.children.filter((c) => c.tagName === 'BUTTON').map((b) => ({ action: b.getAttribute('data-ag-fd-action'), text: b.textContent }));
     assert.equal(docxActions[0].action, 'reveal');
     assert.ok(docxActions[0].text.includes('在资源管理器中显示（默认）'));
+
+    const docxCard = makeEl('div', { 'data-ag-fd-path': 'C:\\docs\\report.docx' });
+    docxCard.className = 'ag-fd-card';
+    ctxHandler({ target: docxCard, clientX: 50, clientY: 50, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+    const docxCardMenu = body.children.find((c) => c.className === 'ag-fd-menu');
+    const docxCardActions = docxCardMenu.children.filter((c) => c.tagName === 'BUTTON').map((b) => b.getAttribute('data-ag-fd-action'));
+    assert.deepEqual(docxCardActions, ['open_default', 'side_pane', 'copy_path']);
+
+    const mdCard = makeEl('div', { 'data-ag-fd-path': 'C:\\repo\\guide.md' });
+    mdCard.className = 'ag-fd-card';
+    ctxHandler({ target: mdCard, clientX: 50, clientY: 50, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+    const mdCardMenu = body.children.find((c) => c.className === 'ag-fd-menu');
+    const mdCardActions = mdCardMenu.children.filter((c) => c.tagName === 'BUTTON').map((b) => b.getAttribute('data-ag-fd-action'));
+    assert.deepEqual(mdCardActions, ['reveal', 'open_default', 'copy_path']);
   } finally {
     client.destroy();
   }
+});
+
+test('file-delivery CSS follows Obsidian Prism light/dark theme tokens and avoids :has()', () => {
+  const css = fileDeliveryClient.CSS_TEXT;
+  assert.equal(typeof css, 'string');
+  assert.ok(css.includes('--ag-cs-menu-bg-l'));
+  assert.ok(css.includes('--ag-cs-menu-bg'));
+  assert.ok(css.includes('--_fs2'));
+  assert.ok(css.includes('--ag-cs-hover-wash'));
+  assert.ok(css.includes('--ag-cs-border-1'));
+  assert.ok(css.includes('html[data-ag-cs-theme="dark"] .ag-fd-menu'));
+  assert.equal(css.includes(':has('), false);
 });
