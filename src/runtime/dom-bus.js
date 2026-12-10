@@ -227,8 +227,8 @@
           const wMs = hi ? M.max(s.th, caps.lowPriorityThrottleMs || 180) : s.th;
           pA(s.q, hit);
           const el = now - s.at;
-          if (el >= wMs && !s.tm) flushSub(s);
-          else if (!s.tm) s.tm = setTimeout(() => flushSub(s), M.max(16, wMs - el));
+          if (!scBusy && el >= wMs && !s.tm) flushSub(s);
+          else if (!s.tm) s.tm = setTimeout(() => flushSub(s), scBusy ? wMs : M.max(16, wMs - el));
         } else if (s.q.length) { pA(s.q, hit); flushSub(s); }
         else { s.at = now; T(() => s.h(hit)); }
       }

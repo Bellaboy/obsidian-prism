@@ -280,3 +280,122 @@ test('file-delivery CSS follows Obsidian Prism light/dark theme tokens and avoid
   assert.ok(css.includes('html[data-ag-cs-theme="dark"] .ag-fd-menu'));
   assert.equal(css.includes(':has('), false);
 });
+
+test('file-delivery-client avoids getComputedStyle thrashing on empty toolbars and skips redundant RPC on idle scroll', async () => {
+  let gcsCalls = 0;
+  let rpcCalls = 0;
+  const cid = '11111111-2222-3333-4444-555555555555';
+  const makeNode = (tag, attrs = {}) => {
+    const children = [];
+    const map = new Map(Object.entries(attrs));
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      className: '',
+      textContent: '',
+      style: {},
+      isConnected: true,
+      children,
+      setAttribute(k, v) { map.set(k, String(v)); },
+      getAttribute(k) { return map.has(k) ? map.get(k) : null; },
+      hasAttribute(k) { return map.has(k); },
+      removeAttribute(k) { map.delete(k); },
+      appendChild(c) { c.parentElement = this; children.push(c); return c; },
+      insertBefore(c, ref) {
+        c.parentElement = this;
+        const i = children.indexOf(ref);
+        if (i >= 0) children.splice(i, 0, c);
+        else children.push(c);
+        return c;
+      },
+      remove() {
+        this.isConnected = false;
+        if (this.parentElement) {
+          const i = this.parentElement.children.indexOf(this);
+          if (i >= 0) this.parentElement.children.splice(i, 1);
+        }
+      },
+      addEventListener() {},
+      closest() { return null; },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const res = [];
+        const walk = (n) => {
+          for (const ch of n.children || []) {
+            if (sel.includes('cascade-system-message-toolbar') && ch.getAttribute('data-testid') === 'cascade-system-message-toolbar') res.push(ch);
+            if (sel.includes('planner-response-text') && ch.getAttribute('data-testid') === 'planner-response-text') res.push(ch);
+            if (sel.includes('.ag-fd-list[data-ag-prism-fd="1"]') && ch.className === 'ag-fd-list' && ch.getAttribute('data-ag-prism-fd') === '1') res.push(ch);
+            walk(ch);
+          }
+        };
+        walk(this);
+        return res;
+      },
+    };
+    return el;
+  };
+
+  const body = makeNode('body');
+  const head = makeNode('head');
+  const turnWrap = makeNode('div');
+  const reply = makeNode('div', { 'data-testid': 'planner-response-text' });
+  reply.textContent = 'Finished generating thesis report.';
+  const tb = makeNode('div', { 'data-testid': 'cascade-system-message-toolbar' });
+  turnWrap.appendChild(reply);
+  turnWrap.appendChild(tb);
+  body.appendChild(turnWrap);
+
+  let busHandler = null;
+  const doc = {
+    body,
+    head,
+    documentElement: makeNode('html'),
+    hidden: false,
+    createElement: (t) => makeNode(t),
+    createElementNS: (_ns, t) => makeNode(t),
+    getElementById: () => null,
+    querySelector: (s) => body.querySelector(s),
+    querySelectorAll: (s) => body.querySelectorAll(s),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const win = {
+    location: { href: `https://127.0.0.1/${cid}` },
+    navigator: { platform: 'Win32' },
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle() { gcsCalls++; return { display: 'block', flexDirection: 'column' }; },
+    __agDomBus: {
+      subscribe(_id, fn) { busHandler = fn; return () => { busHandler = null; }; },
+      getDebugState() { return { scrollBusy: false }; },
+    },
+    __agPrismOmniBridge: {
+      async call(payload) {
+        if (payload.action === 'turnOutputFiles') {
+          rpcCalls++;
+          return {
+            ok: true,
+            revision: 'rev-1',
+            turns: [{ turnIndex: 0, hasFinalReply: true, anchorHead: 'Finishedgenerating', anchorTail: 'thesisreport.', files: [] }],
+          };
+        }
+        return { ok: true };
+      },
+    },
+  };
+
+  const client = fileDeliveryClient.mountFileDeliveryClient({ doc, root: win });
+  try {
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(rpcCalls, 1);
+    assert.equal(gcsCalls, 0, 'empty deliverableTurns must trigger 0 getComputedStyle calls');
+    assert.equal(typeof busHandler, 'function', 'client must subscribe to __agDomBus when available');
+
+    // Simulate idle older-messages DOM mutation: should NOT trigger another disk RPC
+    await client._refresh(false);
+    assert.equal(rpcCalls, 1, 'idle refresh on same conversation must reuse cachedTurns without extra RPC');
+    assert.equal(gcsCalls, 0);
+  } finally {
+    client.destroy();
+  }
+});

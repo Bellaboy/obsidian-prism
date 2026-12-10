@@ -12,7 +12,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
 
-  const VERSION = '1.2.0';
+  const VERSION = '1.3.0';
   const STYLE_ID = 'ag-prism-fd-css';
   const MAX_VISIBLE_DEFAULT = 4;
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -148,14 +148,22 @@
     let enabled = true;
     let activeMenu = null;
     let pollTimer = null;
+    let renderTimer = null;
     let mutObserver = null;
+    let busUnsub = null;
     let refreshScheduled = false;
+    let pendingNeedsRpc = false;
     let lastCid = '';
     let lastRevision = '';
+    let hasFetchedCid = false;
+    let wasGenerating = false;
     let cachedTurns = [];
     let fetchInFlight = false;
     let suppressMutUntil = 0;
     const expandedKeys = new Set();
+    const slotCache = new WeakMap();
+    const mountedCardByTb = new WeakMap();
+    const anchorCache = new WeakMap();
 
     function hasLegacyAsarCardOwner() {
       return Boolean(win.contextMeterAPI && typeof win.contextMeterAPI.getTurnOutputFiles === 'function' && (win.__contextMenuInitialized || doc.getElementById('ag-context-meter')));
@@ -456,6 +464,10 @@
     }
 
     function resolveVerticalMountSlot(tb) {
+      const cached = slotCache.get(tb);
+      if (cached && cached.container && cached.container.isConnected && cached.beforeNode && cached.beforeNode.isConnected) {
+        return cached;
+      }
       let cur = tb;
       let prev = null;
       for (let i = 0; i < 5 && cur && cur.parentElement; i++) {
@@ -464,23 +476,20 @@
         const disp = String(cs?.display || '');
         const dir = String(cs?.flexDirection || '');
         const isRow = disp.includes('inline') || (disp.includes('flex') && !dir.startsWith('column'));
-        if (!isRow) return { container: parent, beforeNode: cur };
+        if (!isRow) {
+          const slot = { container: parent, beforeNode: cur };
+          slotCache.set(tb, slot);
+          return slot;
+        }
         prev = cur;
         cur = parent;
       }
-      return prev && cur?.parentElement ? { container: cur.parentElement, beforeNode: cur } : { container: tb.parentElement, beforeNode: tb };
+      const fallback = prev && cur?.parentElement ? { container: cur.parentElement, beforeNode: cur } : { container: tb.parentElement, beforeNode: tb };
+      if (fallback.container) slotCache.set(tb, fallback);
+      return fallback;
     }
 
-    function renderCardList(tb, turn, files) {
-      const slot = resolveVerticalMountSlot(tb);
-      if (!slot || !slot.container) return;
-      const existing = slot.container.querySelector('.ag-fd-list[data-ag-prism-fd="1"]');
-      const turnKey = `${lastCid}:${turn.turnIndex}`;
-      const sig = `${turnKey}:${files.map((f) => `${f.path}:${f.sizeBytes}`).join('|')}:${expandedKeys.has(turnKey) ? '1' : '0'}`;
-      if (existing && existing.getAttribute('data-ag-fd-sig') === sig) return;
-      if (existing) existing.remove();
-      slot.container.querySelectorAll('.ag-fd-list:not([data-ag-prism-fd])').forEach((n) => n.remove());
-
+    function buildCardListEl(turn, files, turnKey, sig) {
       const listEl = doc.createElement('div');
       listEl.className = 'ag-fd-list';
       listEl.setAttribute('data-ag-prism-fd', '1');
@@ -570,13 +579,15 @@
         });
         listEl.appendChild(toggleBtn);
       }
-
-      slot.container.insertBefore(listEl, slot.beforeNode);
+      return listEl;
     }
 
     function clearToolbarCard(tb) {
-      const slot = resolveVerticalMountSlot(tb);
-      slot?.container?.querySelectorAll('.ag-fd-list[data-ag-prism-fd="1"]').forEach((n) => n.remove());
+      const existing = mountedCardByTb.get(tb);
+      if (existing) {
+        try { existing.remove(); } catch {}
+        mountedCardByTb.delete(tb);
+      }
     }
 
     function matchTurnForAnchor(anchor, deliverableTurns, usedSet) {
@@ -593,8 +604,17 @@
       return best;
     }
 
+    function isHostScrollBusy() {
+      const bus = win.__agDomBus || win.__agPrismDomBus;
+      return Boolean(bus && typeof bus.getDebugState === 'function' && bus.getDebugState()?.scrollBusy);
+    }
+
     function renderAllToolbars() {
       if (destroyed || !enabled) return;
+      if (isHostScrollBusy()) {
+        scheduleRender(false, 220);
+        return;
+      }
       if (hasLegacyAsarCardOwner()) {
         suppressMutUntil = Date.now() + 80;
         doc.querySelectorAll('.ag-fd-list[data-ag-prism-fd="1"]').forEach((n) => { try { n.remove(); } catch {} });
@@ -603,47 +623,93 @@
       ensureStyle();
       const toolbars = Array.from(doc.querySelectorAll('[data-testid="cascade-system-message-toolbar"]'));
       if (!toolbars.length) return;
-      suppressMutUntil = Date.now() + 80;
       const generating = isConversationActivelyGenerating();
       const deliverableTurns = cachedTurns.filter((t) => t.hasFinalReply && Array.isArray(t.files) && t.files.length > 0);
-      const usedSet = new Set();
+      if (!deliverableTurns.length) {
+        for (let i = 0; i < toolbars.length; i++) clearToolbarCard(toolbars[i]);
+        return;
+      }
 
+      // Phase 1 (READ ONLY): match turns and resolve missing slots before any DOM write to prevent layout thrashing.
+      const usedSet = new Set();
+      const toClear = [];
+      const toMount = [];
       for (let i = 0; i < toolbars.length; i++) {
         const tb = toolbars[i];
         const isLast = i === toolbars.length - 1;
         if (generating && isLast) {
-          clearToolbarCard(tb);
+          if (mountedCardByTb.has(tb)) toClear.push(tb);
           continue;
         }
-        const anchor = extractDomFinalReplyAnchor(tb);
+        let anchor = !isLast ? anchorCache.get(tb) : undefined;
         if (!anchor) {
-          clearToolbarCard(tb);
+          anchor = extractDomFinalReplyAnchor(tb);
+          if (anchor && !isLast) anchorCache.set(tb, anchor);
+        }
+        if (!anchor) {
+          if (mountedCardByTb.has(tb)) toClear.push(tb);
           continue;
         }
         const matched = matchTurnForAnchor(anchor, deliverableTurns, usedSet);
         if (!matched) {
-          clearToolbarCard(tb);
+          if (mountedCardByTb.has(tb)) toClear.push(tb);
           continue;
         }
         usedSet.add(matched.turnIndex);
-        renderCardList(tb, matched, matched.files);
+        const turnKey = `${lastCid}:${matched.turnIndex}`;
+        const sig = `${turnKey}:${matched.files.map((f) => `${f.path}:${f.sizeBytes}`).join('|')}:${expandedKeys.has(turnKey) ? '1' : '0'}`;
+        const prev = mountedCardByTb.get(tb);
+        if (prev && prev.isConnected && prev.getAttribute('data-ag-fd-sig') === sig) continue;
+        const slot = resolveVerticalMountSlot(tb);
+        if (!slot || !slot.container) continue;
+        const existingInSlot = slot.container.querySelector('.ag-fd-list[data-ag-prism-fd="1"]');
+        if (existingInSlot && existingInSlot.getAttribute('data-ag-fd-sig') === sig) {
+          mountedCardByTb.set(tb, existingInSlot);
+          continue;
+        }
+        toMount.push({ tb, slot, existingInSlot, matched, turnKey, sig });
+      }
+
+      if (!toClear.length && !toMount.length) return;
+
+      // Phase 2 (WRITE ONLY): apply removals & insertions in a single batch with zero getComputedStyle calls.
+      suppressMutUntil = Date.now() + 80;
+      for (let i = 0; i < toClear.length; i++) clearToolbarCard(toClear[i]);
+      for (let i = 0; i < toMount.length; i++) {
+        const { tb, slot, existingInSlot, matched, turnKey, sig } = toMount[i];
+        clearToolbarCard(tb);
+        if (existingInSlot && existingInSlot.isConnected) { try { existingInSlot.remove(); } catch {} }
+        slot.container.querySelectorAll('.ag-fd-list:not([data-ag-prism-fd])').forEach((n) => { try { n.remove(); } catch {} });
+        const listEl = buildCardListEl(matched, matched.files, turnKey, sig);
+        slot.container.insertBefore(listEl, slot.beforeNode);
+        mountedCardByTb.set(tb, listEl);
       }
     }
 
-    async function refreshOutputFiles() {
+    async function refreshOutputFiles(forceRpc = false) {
       if (destroyed || !enabled || fetchInFlight) return;
       const cid = discoverConversationId();
       if (!cid) return;
-      if (cid !== lastCid) {
+      const generating = isConversationActivelyGenerating();
+      const cidChanged = cid !== lastCid;
+      if (cidChanged) {
         lastCid = cid;
         lastRevision = '';
+        hasFetchedCid = false;
         cachedTurns = [];
+      }
+      const needRpc = forceRpc || cidChanged || !hasFetchedCid || generating || wasGenerating;
+      wasGenerating = generating;
+      if (!needRpc) {
+        renderAllToolbars();
+        return;
       }
       fetchInFlight = true;
       try {
         const res = await callRpc('turnOutputFiles', { conversationId: cid, workspaceRoot: discoverWorkspaceRoot() });
         if (res && res.ok && Array.isArray(res.turns)) {
           lastRevision = res.revision || '';
+          hasFetchedCid = true;
           cachedTurns = res.turns;
           renderAllToolbars();
         }
@@ -652,13 +718,22 @@
       }
     }
 
-    function scheduleRender() {
-      if (refreshScheduled || destroyed || !enabled) return;
+    function scheduleRender(needsRpc = false, delayMs = 280) {
+      if (destroyed || !enabled) return;
+      if (needsRpc) pendingNeedsRpc = true;
+      if (refreshScheduled) return;
       refreshScheduled = true;
-      setTimeout(() => {
+      renderTimer = setTimeout(() => {
+        renderTimer = null;
         refreshScheduled = false;
-        void refreshOutputFiles();
-      }, 280);
+        const doRpc = pendingNeedsRpc;
+        pendingNeedsRpc = false;
+        if (isHostScrollBusy()) {
+          scheduleRender(doRpc, 220);
+          return;
+        }
+        void refreshOutputFiles(doRpc);
+      }, delayMs);
     }
 
     function onWinClickCapture(ev) {
@@ -696,35 +771,64 @@
       win.addEventListener('click', onWinClickCapture, true);
       win.addEventListener('contextmenu', onWinContextMenuCapture, true);
       doc.addEventListener('keydown', onKeyDown, true);
-      if (typeof MutationObserver === 'function' && doc.body) {
-        const isOwnNode = (n) => Boolean(n && n.nodeType === 1 && (n.classList?.contains('ag-fd-list') || n.classList?.contains('ag-fd-menu') || n.classList?.contains('ag-fd-toast') || n.closest?.('.ag-fd-list, .ag-fd-menu')));
-        mutObserver = new MutationObserver((mutations) => {
-          if (Date.now() < suppressMutUntil) return;
-          for (const m of mutations) {
-            if (isOwnNode(m.target)) continue;
-            const added = Array.from(m.addedNodes || []);
-            const removed = Array.from(m.removedNodes || []);
-            if ((added.length > 0 || removed.length > 0) && added.every(isOwnNode) && removed.every(isOwnNode)) continue;
-            scheduleRender();
-            break;
+      const isOwnNode = (n) => Boolean(n && n.nodeType === 1 && (n.classList?.contains('ag-fd-list') || n.classList?.contains('ag-fd-menu') || n.classList?.contains('ag-fd-toast') || n.closest?.('.ag-fd-list, .ag-fd-menu')));
+      const onDomMutations = (mutations) => {
+        if (Date.now() < suppressMutUntil || destroyed || !enabled) return;
+        for (let i = 0; i < mutations.length; i++) {
+          const m = mutations[i];
+          if (m.type !== 'childList' || isOwnNode(m.target)) continue;
+          let hasForeignEl = false;
+          const added = m.addedNodes || [];
+          for (let j = 0; j < added.length; j++) {
+            if (added[j] && added[j].nodeType === 1 && !isOwnNode(added[j])) { hasForeignEl = true; break; }
           }
+          if (!hasForeignEl) {
+            const removed = m.removedNodes || [];
+            for (let j = 0; j < removed.length; j++) {
+              if (removed[j] && removed[j].nodeType === 1 && !isOwnNode(removed[j])) { hasForeignEl = true; break; }
+            }
+          }
+          if (!hasForeignEl) continue;
+          scheduleRender(false, 320);
+          break;
+        }
+      };
+      const domBus = win.__agDomBus || win.__agPrismDomBus;
+      if (domBus && typeof domBus.subscribe === 'function') {
+        busUnsub = domBus.subscribe('file-delivery-dom', onDomMutations, {
+          doc,
+          win,
+          priority: 'low',
+          throttleMs: 280,
+          observeOptions: { childList: true, subtree: true },
         });
+      } else if (typeof MutationObserver === 'function' && doc.body) {
+        mutObserver = new MutationObserver(onDomMutations);
         mutObserver.observe(doc.body, { childList: true, subtree: true });
       }
-      pollTimer = setInterval(() => { if (!doc.hidden) void refreshOutputFiles(); }, 1800);
-      void refreshOutputFiles();
+      pollTimer = setInterval(() => {
+        if (doc.hidden || destroyed || !enabled || isHostScrollBusy()) return;
+        const cid = discoverConversationId();
+        const generating = isConversationActivelyGenerating();
+        if (cid && (cid !== lastCid || !hasFetchedCid || generating || wasGenerating)) {
+          void refreshOutputFiles(false);
+        }
+      }, 4000);
+      void refreshOutputFiles(true);
     }
 
     function sync(nextCfg) {
       enabled = !nextCfg || (nextCfg.omniModule !== 'off' && nextCfg.omniModule !== false);
       if (!enabled) destroy();
-      else scheduleRender();
+      else scheduleRender(false);
     }
 
     function destroy() {
       destroyed = true;
       closeMenu();
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; refreshScheduled = false; }
+      if (busUnsub) { try { busUnsub(); } catch {} busUnsub = null; }
       if (mutObserver) { try { mutObserver.disconnect(); } catch {} mutObserver = null; }
       win.removeEventListener('click', onWinClickCapture, true);
       win.removeEventListener('contextmenu', onWinContextMenuCapture, true);

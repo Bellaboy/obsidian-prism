@@ -8,7 +8,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
 
-  const VERSION = '2.3.0';
+  const VERSION = '2.3.1';
   const STYLE_ID = 'ag-prism-fmp-css';
   const TRIGGER_SEL = '[data-testid="model-selector-trigger"]';
   const CLOSE_MS = 145;
@@ -470,6 +470,7 @@
     let closeTimer = 0, sub1HoverTimer = 0, sub1LeaveTimer = 0, sub2LeaveTimer = 0;
     let gesture = null, postUpSupUntil = 0, openCount = 0, lastOpenMs = 0, lastCloseMs = 0;
     const navCache = new Map();
+    const lastNavSig = new WeakMap();
     let navTimer = 0, navPollTimer = 0, navObs = null, observedNavEl = null;
 
     const clearTimer = (t) => { if (t) try { win.clearTimeout(t); } catch {} return 0; };
@@ -1106,7 +1107,12 @@
     }
 
     function syncConversationNavigators() {
-      if (destroyed || !enabled) return;
+      if (destroyed || !enabled || doc.hidden) return;
+      const domBus = win.__agDomBus || win.__agPrismDomBus;
+      if (domBus && typeof domBus.getDebugState === 'function' && domBus.getDebugState()?.scrollBusy) {
+        scheduleNavSync(220);
+        return;
+      }
       let navs;
       try { navs = doc.querySelectorAll('[data-testid="conversation-navigator"]'); } catch { return; }
       if (!navs || !navs.length) return;
@@ -1114,7 +1120,7 @@
         if (navObs) { try { navObs.disconnect(); } catch {} navObs = null; }
         observedNavEl = navs[0];
         try {
-          navObs = new win.MutationObserver(() => scheduleNavSync(90));
+          navObs = new win.MutationObserver(() => scheduleNavSync(120));
           navObs.observe(navs[0], { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-current', 'data-active'] });
         } catch {}
       }
@@ -1126,11 +1132,17 @@
         if (!convId || !turns.length) continue;
         let entry = navCache.get(convId);
         if (!entry) { entry = { turnCount: -1, midRun: new Set(), fetching: false }; navCache.set(convId, entry); }
-        const sliceSteps = ctx.h0d.trajectorySlice && ctx.h0d.trajectorySlice.stepsInSlice;
-        if (Array.isArray(sliceSteps) && sliceSteps.length) {
-          for (const idx of classifyMidRunTurnSteps(sliceSteps)) entry.midRun.add(idx);
+        if (entry.turnCount !== turns.length) {
+          const sliceSteps = ctx.h0d.trajectorySlice && ctx.h0d.trajectorySlice.stepsInSlice;
+          if (Array.isArray(sliceSteps) && sliceSteps.length) {
+            for (const idx of classifyMidRunTurnSteps(sliceSteps)) entry.midRun.add(idx);
+          }
         }
-        applyNavDotVisibility(navEl, turns, activeIdx, entry.midRun);
+        const sig = `${convId}:${turns.length}:${activeIdx}:${entry.midRun.size}`;
+        if (lastNavSig.get(navEl) !== sig) {
+          applyNavDotVisibility(navEl, turns, activeIdx, entry.midRun);
+          lastNavSig.set(navEl, sig);
+        }
         if (entry.turnCount !== turns.length && !entry.fetching && ctx.trajClient && typeof ctx.trajClient.getCascadeTrajectory === 'function') {
           entry.fetching = true;
           const targetCount = turns.length;
@@ -1143,7 +1155,10 @@
               entry.turnCount = targetCount;
               if (navEl.isConnected) {
                 const fresh = readNavFiberContext(navEl);
-                applyNavDotVisibility(navEl, (fresh && fresh.h0d && fresh.h0d.turns) || turns, fresh && fresh.navCtx ? fresh.navCtx.activeIndex : activeIdx, entry.midRun);
+                const fTurns = (fresh && fresh.h0d && fresh.h0d.turns) || turns;
+                const fActive = fresh && fresh.navCtx ? fresh.navCtx.activeIndex : activeIdx;
+                applyNavDotVisibility(navEl, fTurns, fActive, entry.midRun);
+                lastNavSig.set(navEl, `${convId}:${fTurns.length}:${fActive}:${entry.midRun.size}`);
               }
             }
           }).catch(() => { entry.fetching = false; });
@@ -1183,7 +1198,7 @@
     ensureStyle();
     stripAllTriggerTooltips();
     scheduleNavSync(200);
-    if (typeof win.setInterval === 'function') navPollTimer = win.setInterval(() => { if (!destroyed && enabled) syncConversationNavigators(); }, 2000);
+    if (typeof win.setInterval === 'function') navPollTimer = win.setInterval(() => { if (!destroyed && enabled && !doc.hidden) syncConversationNavigators(); }, 4000);
     for (const [ev, fn, opt] of winListeners) win.addEventListener(ev, fn, opt);
 
     return {
