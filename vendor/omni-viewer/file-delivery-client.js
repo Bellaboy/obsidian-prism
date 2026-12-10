@@ -12,12 +12,14 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
 
-  const VERSION = '1.3.0';
+  const VERSION = '1.4.0';
   const STYLE_ID = 'ag-prism-fd-css';
   const MAX_VISIBLE_DEFAULT = 4;
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const GUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
   const ABS_PATH_RE = /([A-Za-z]:[\\/](?:[^\\/\s<>"'`|?*:\r\n]+[\\/])*[^\\/\s<>"'`|?*:\r\n]+\.[A-Za-z0-9]{1,10}|file:\/\/\/[^\s)<>"']+)/i;
+  const STANDALONE_DIR_RE = /^([A-Za-z]:[\\/](?:[^\\/\s<>"'`|?*:\r\n]+[\\/]?)+)$/;
+  const PILL_SELECTOR = 'button.inline-pill, a.inline-pill, [data-testid="entity-pill"], button[data-uri], a[data-uri], [data-file-uri], [data-file-path]';
 
   const TEXT_FILE_EXTS = new Set([
     '.md', '.markdown', '.mdx', '.txt', '.text', '.log', '.rst', '.adoc', '.org', '.tex', '.bib', '.sty', '.cls',
@@ -37,6 +39,29 @@
     '.gitignore', '.gitattributes', '.dockerignore', '.editorconfig', '.npmrc', '.prettierrc', '.eslintrc', '.env',
   ]);
 
+  function isValidLocalFileRef(raw) {
+    const s = String(raw || '').trim();
+    if (!s || /^file:\/\/\/quote(?:[?#]|$)/i.test(s)) return false;
+    if (/^file:\/\/\/[A-Za-z](?::|%3A)[\\/]/i.test(s)) return true;
+    if (/^file:\/\/\/[^/\s]+\/[^/\s]+/i.test(s)) return true;
+    if (/^[A-Za-z]:[\\/]/.test(s)) return true;
+    return false;
+  }
+
+  function decodeLocalDisplayPath(raw) {
+    let s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^file:\/\//i.test(s)) {
+      try {
+        const u = new URL(s);
+        let p = decodeURIComponent(u.pathname || '');
+        if (/^\/[A-Za-z]:/.test(p)) p = p.slice(1).replace(/\//g, '\\');
+        return p || s;
+      } catch {}
+    }
+    return s;
+  }
+
   function extractCleanBaseName(rawPath) {
     let s = String(rawPath || '').trim();
     if (!s) return '';
@@ -47,6 +72,7 @@
       try { s = decodeURIComponent(new URL(s).pathname || ''); } catch {}
     }
     s = s.replace(/[?#].*$/, '').replace(/:(\d+)(?:(?:-(\d+))|(?::\d+))?$/, '');
+    if (/[\\/]$/.test(s)) return '';
     const parts = s.split(/[\\/]/).filter(Boolean);
     return (parts[parts.length - 1] || '').toLowerCase();
   }
@@ -348,7 +374,8 @@
       ensureStyle();
       const menu = doc.createElement('div');
       menu.className = 'ag-fd-menu';
-      const baseName = String(targetInfo.filePath || '').split(/[\\/]/).pop() || targetInfo.filePath;
+      const displayPath = decodeLocalDisplayPath(targetInfo.filePath);
+      const baseName = displayPath.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || displayPath;
 
       const hdr = doc.createElement('div');
       hdr.className = 'ag-fd-menu-hdr';
@@ -408,11 +435,22 @@
           };
         }
       }
+      const pill = el.closest?.(PILL_SELECTOR);
+      if (pill && pill.getAttribute?.('data-testid') !== 'quote-scope-pill' && !pill.hasAttribute?.('download')) {
+        const uriAttr = String(pill.getAttribute?.('data-uri') || pill.getAttribute?.('data-file-uri') || pill.getAttribute?.('data-file-path') || pill.getAttribute?.('href') || '').trim();
+        const titleAttr = String(pill.getAttribute?.('title') || '').trim();
+        const rawRef = isValidLocalFileRef(uriAttr) ? uriAttr : (isValidLocalFileRef(titleAttr) ? titleAttr : '');
+        if (rawRef) {
+          const cleanPath = isValidLocalFileRef(titleAttr) && !/^file:\/\//i.test(titleAttr) ? titleAttr : decodeLocalDisplayPath(rawRef);
+          const rawUri = /^file:\/\//i.test(rawRef) ? rawRef : '';
+          return { filePath: cleanPath, rawUri, sourceEl: pill, fromCard: false, nativeSidePanePill: true };
+        }
+      }
       const anchor = el.closest?.('a[href]');
       if (anchor && !anchor.hasAttribute('download')) {
         const href = String(anchor.getAttribute('href') || '').trim();
-        if (/^file:\/\//i.test(href) || /^[A-Za-z]:[\\/]/.test(href)) {
-          return { filePath: href, rawUri: href, sourceEl: anchor, fromCard: false };
+        if (isValidLocalFileRef(href)) {
+          return { filePath: decodeLocalDisplayPath(href), rawUri: /^file:\/\//i.test(href) ? href : '', sourceEl: anchor, fromCard: false };
         }
       }
       const meta = win.__agPrismOmni?.extractTargetMeta?.(el);
@@ -422,8 +460,8 @@
       const codeEl = el.closest?.('code');
       if (codeEl && el.closest?.('[data-testid="planner-response-text"], [data-testid="user-message-text"], [data-markdown-root], .prose')) {
         const txt = String(codeEl.textContent || '').trim();
-        const m = txt.match(ABS_PATH_RE);
-        if (m) return { filePath: m[1], rawUri: '', sourceEl: codeEl, fromCard: false };
+        const m = txt.match(ABS_PATH_RE) || txt.match(STANDALONE_DIR_RE);
+        if (m && isValidLocalFileRef(m[1])) return { filePath: decodeLocalDisplayPath(m[1]), rawUri: /^file:\/\//i.test(m[1]) ? m[1] : '', sourceEl: codeEl, fromCard: false };
       }
       return null;
     }
@@ -746,6 +784,7 @@
       if (sel) return;
       const target = extractLocalTarget(ev.target);
       if (!target || target.fromCard) return;
+      if (target.nativeSidePanePill && resolveDefaultOpenMode(target.filePath) === 'side_pane') return;
       ev.preventDefault();
       ev.stopImmediatePropagation();
       ev.stopPropagation();

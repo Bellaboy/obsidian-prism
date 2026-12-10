@@ -48,6 +48,15 @@ test('revealLocalFile falls back to nearest ancestor dir when file is missing', 
     assert.equal(missRes.ok, true);
     assert.equal(missRes.action, 'reveal_parent');
     assert.equal(missRes.fallbackDir, tmpDir);
+
+    const spawnedCalls = [];
+    const dirRes = await revealLocalFile(
+      { filePath: tmpDir },
+      { platform: 'win32', spawn: (bin, args) => { spawnedCalls.push({ bin, args }); return { on() {}, unref() {} }; } }
+    );
+    assert.equal(dirRes.ok, true);
+    assert.equal(dirRes.selected, false);
+    assert.deepEqual(spawnedCalls, [{ bin: 'explorer.exe', args: [tmpDir] }]);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -178,6 +187,10 @@ test('left-click and right-click context menu dispatch side_pane for text files 
       closest(sel) {
         if (sel === 'a[href]' && this.tagName === 'A' && this.hasAttribute('href')) return this;
         if (sel === '.ag-fd-card' && this.className.split(/\s+/).includes('ag-fd-card')) return this;
+        if (sel.includes('button.inline-pill') && this.tagName === 'BUTTON' && this.className.split(/\s+/).includes('inline-pill')) return this;
+        if (sel.includes('button[data-uri]') && this.tagName === 'BUTTON' && this.hasAttribute('data-uri')) return this;
+        if (sel === 'code' && this.tagName === 'CODE') return this;
+        if (sel.includes('.prose') && (this.className.split(/\s+/).includes('prose') || this.parentElement?.className?.split(/\s+/).includes('prose'))) return this;
         return null;
       },
       querySelectorAll() { return []; },
@@ -228,7 +241,8 @@ test('left-click and right-click context menu dispatch side_pane for text files 
     const mdLink = makeEl('a', { href: 'file:///C:/repo/guide.md#L12' });
     clickHandler({ button: 0, target: mdLink, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
     assert.equal(sideOpens.length, 1);
-    assert.equal(sideOpens[0].fp, 'file:///C:/repo/guide.md#L12');
+    assert.equal(sideOpens[0].fp, 'C:\\repo\\guide.md');
+    assert.equal(sideOpens[0].opts.rawUri, 'file:///C:/repo/guide.md#L12');
     assert.equal(sideOpens[0].opts.mode, 'workbench');
     assert.equal(rpcCalls.filter((c) => c.action === 'revealLocalFile').length, 0);
 
@@ -237,7 +251,55 @@ test('left-click and right-click context menu dispatch side_pane for text files 
     assert.equal(sideOpens.length, 1);
     const reveals = rpcCalls.filter((c) => c.action === 'revealLocalFile');
     assert.equal(reveals.length, 1);
-    assert.equal(reveals[0].filePath, 'file:///C:/docs/report.docx');
+    assert.equal(reveals[0].filePath, 'C:\\docs\\report.docx');
+
+    // Directory pill (Antigravity button.inline-pill) jumps straight to File Explorer instead of side pane
+    let dirPrevented = false;
+    const dirPill = makeEl('button', {
+      'data-uri': 'file:///g%3A/thesis/maglev/M1_VMCG',
+      title: 'g:\\thesis\\maglev\\M1_VMCG',
+    });
+    dirPill.className = 'inline-pill';
+    dirPill.textContent = 'M1_VMCG';
+    clickHandler({ button: 0, target: dirPill, preventDefault() { dirPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {} });
+    assert.equal(dirPrevented, true, 'folder pill click must be intercepted');
+    assert.equal(sideOpens.length, 1, 'folder pill must not open in side pane');
+    const dirReveals = rpcCalls.filter((c) => c.action === 'revealLocalFile');
+    assert.equal(dirReveals.length, 2);
+    assert.equal(dirReveals[1].filePath, 'g:\\thesis\\maglev\\M1_VMCG');
+
+    // Text file native pill passes through to host side pane (preserving line jump)
+    let pyPrevented = false;
+    const pyPill = makeEl('button', {
+      'data-uri': 'file:///g%3A/thesis/maglev/band_expert.py#L45-L47',
+      title: 'g:\\thesis\\maglev\\band_expert.py',
+    });
+    pyPill.className = 'inline-pill';
+    clickHandler({ button: 0, target: pyPill, preventDefault() { pyPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {} });
+    assert.equal(pyPrevented, false, 'text file native pill should keep native side-pane click');
+    assert.equal(rpcCalls.filter((c) => c.action === 'revealLocalFile').length, 2);
+
+    // Quote pseudo-pill (file:///quote) must NOT be intercepted
+    let quotePrevented = false;
+    const quotePill = makeEl('span', { 'data-testid': 'quote-scope-pill', 'data-uri': 'file:///quote' });
+    quotePill.className = 'inline-pill';
+    clickHandler({ button: 0, target: quotePill, preventDefault() { quotePrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {} });
+    assert.equal(quotePrevented, false);
+
+    // Inline <code> directory path without extension jumps to File Explorer
+    const prose = makeEl('div');
+    prose.className = 'prose';
+    const dirCode = makeEl('code');
+    dirCode.textContent = 'G:\\thesis\\maglev\\M1_VMCG';
+    prose.appendChild(dirCode);
+    let codePrevented = false;
+    clickHandler({ button: 0, target: dirCode, preventDefault() { codePrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {} });
+    assert.equal(codePrevented, true);
+    assert.equal(rpcCalls.filter((c) => c.action === 'revealLocalFile').length, 3);
+    assert.equal(rpcCalls.filter((c) => c.action === 'revealLocalFile')[2].filePath, 'G:\\thesis\\maglev\\M1_VMCG');
+
+    // Trailing slash directory named README/ routes to reveal, not side_pane
+    assert.equal(fileDeliveryClient.resolveDefaultOpenMode('G:\\thesis\\maglev\\README\\'), 'reveal');
 
     ctxHandler({ target: mdLink, clientX: 50, clientY: 50, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
     const mdMenu = body.children.find((c) => c.className === 'ag-fd-menu');
