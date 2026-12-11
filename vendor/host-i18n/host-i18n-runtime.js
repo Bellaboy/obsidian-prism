@@ -41,9 +41,9 @@ var CHAT_PROSE_CLASSES = ['prose', 'markdown-body', 'chat-markdown-message', 're
 var CHAT_PROSE_CLASS_MAP = toLookupMap(CHAT_PROSE_CLASSES);
 var CHAT_PROSE_ATTRS = ['data-markdown-root', 'data-message-content', 'data-message-id'];
 var CHAT_PROSE_TESTIDS = { 'user-message': 1, 'assistant-message': 1, 'user-message-bubble': 1, 'user-message-content': 1, 'user-input-step': 1, 'planner-response-text': 1, 'artifact-view': 1, 'side-question-panel': 1, 'side-question-conversation': 1, 'subagent-tab-conversation': 1, 'terminal-output': 1, 'background-task-command': 1, 'entity-pill': 1, 'attached-context-pill': 1, 'user-message-document-chip': 1, 'artifact-card': 1, 'bubble-artifact-card': 1 };
-var INTERACTIVE_CHAT_TESTIDS = { 'permissions-selector-trigger': 1, 'plan-command-fyi-alert': 1, 'changed-files-card-header': 1, 'worked-for-collapsible': 1, 'tool-group-collapsible': 1, 'step-plan-chip': 1, 'thinking-collapsible-trigger': 1 };
+var INTERACTIVE_CHAT_TESTIDS = { 'permissions-selector-trigger': 1, 'plan-command-fyi-alert': 1, 'changed-files-card-header': 1, 'worked-for-collapsible': 1, 'tool-group-collapsible': 1, 'step-plan-chip': 1, 'thinking-collapsible-trigger': 1, 'menu-option-description': 1 };
 var USER_CONTENT_BOUNDARY = {
-testids: { 'conversation-list-sidebar': 1, 'conversation-row-sidebar': 1, 'project-header': 1, 'workspace-switcher': 1, 'home-greeting': 1, 'conversation-navigator': 1, 'editor-tabs': 1, 'file-tabs': 1, 'file-tab': 1, 'editor-tab': 1, 'commentable-content': 1 },
+testids: { 'conversation-list-sidebar': 1, 'conversation-row-sidebar': 1, 'project-header': 1, 'workspace-switcher': 1, 'home-greeting': 1, 'conversation-navigator': 1, 'editor-tabs': 1, 'file-tabs': 1, 'file-tab': 1, 'editor-tab': 1, 'commentable-content': 1, 'menu-option-label': 1 },
 classes: ['tabs-container', 'tab-label', 'monaco-icon-label', 'editor-tabs', 'file-tabs'],
 attrs: ['data-resource-name', 'data-uri', 'data-file-path', 'data-file-href', 'data-omni-path'],
 };
@@ -2047,6 +2047,10 @@ return;
 if (nodeCtx && nodeCtx.inStep && !nodeCtx.inStepControl && !isStepPlainTextAllowed(trimmed)) { textUntranslatedCache.set(node, original); return; }
 if (trimmed === '.' && node.previousSibling && ZH_CHAR_RE.test(node.previousSibling.textContent || '')) { _wrTx(node, original, original.replace('.', '。')); return; }
 var translated = mpr && mpr.resolveUnit ? mpr.resolveUnit(trimmed, true, false, activeEngine, translateSingleUnit) : translateSingleUnit(trimmed);
+if (translated === null && trimmed.length > 512 && trimmed.length <= 1024 && activeEngine && activeEngine.exactDict && parent && hasMatchingAncestor(parent, function (n) { return getAttr(n, 'data-testid') === 'menu-option-description'; }, 4)) {
+var longNorm = typeof activeEngine.normalizeWhitespace === 'function' ? activeEngine.normalizeWhitespace(trimmed) : trimmed.replace(/\s+/g, ' ');
+if (longNorm && hasOwn.call(activeEngine.exactDict, longNorm)) translated = activeEngine.exactDict[longNorm];
+}
 if (translated !== null && translated !== trimmed) {
 var edges = sliceEdgeWhitespace(original);
 var leadingSpace = edges.leading, trailingSpace = edges.trailing;
@@ -2867,7 +2871,7 @@ if (isFloatingElement(el, doc) || hasAttr(el, 'data-radix-portal')) return true;
 if (
 (parentEl === doc.body || hasFloatingShellHint(el)) &&
 isFn(el.querySelector) &&
-el.querySelector('[role="menu"], [role="listbox"]')
+el.querySelector('[role="menu"], [role="listbox"], [data-testid="menu-option-description"]')
 ) {
 return true;
 }
