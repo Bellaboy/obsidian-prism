@@ -179,8 +179,9 @@ export async function revealLocalFile(payload = {}, deps = {}) {
       const args = stat.isDirectory() ? [target] : [`/select,${target}`];
       spawnDetachedExplorer(args, { windowsHide: false, spawnFn: deps.spawn });
     } else if (platform === 'darwin') {
+      const execFn = deps.execFile || execFile;
       await new Promise((resolve, reject) => {
-        execFile('open', stat.isDirectory() ? [target] : ['-R', target], (err) => (err ? reject(err) : resolve()));
+        execFn('open', stat.isDirectory() ? [target] : ['-R', target], (err) => (err ? reject(err) : resolve()));
       });
     } else {
       const dir = stat.isDirectory() ? target : pathImpl.dirname(target);
@@ -196,8 +197,9 @@ export async function revealLocalFile(payload = {}, deps = {}) {
   if (platform === 'win32') {
     spawnDetachedExplorer([fallbackDir], { windowsHide: false, spawnFn: deps.spawn });
   } else if (platform === 'darwin') {
+    const execFn = deps.execFile || execFile;
     await new Promise((resolve, reject) => {
-      execFile('open', [fallbackDir], (err) => (err ? reject(err) : resolve()));
+      execFn('open', [fallbackDir], (err) => (err ? reject(err) : resolve()));
     });
   } else {
     const child = (deps.spawn || spawn)('xdg-open', [fallbackDir], { detached: true, stdio: 'ignore' });
@@ -240,8 +242,9 @@ export async function openLocalFileDefault(payload = {}, deps = {}) {
   if (platform === 'win32') {
     spawnDetachedExplorer([target], { windowsHide: false, spawnFn: deps.spawn });
   } else if (platform === 'darwin') {
+    const execFn = deps.execFile || execFile;
     await new Promise((resolve, reject) => {
-      execFile('open', [target], (err) => (err ? reject(err) : resolve()));
+      execFn('open', [target], (err) => (err ? reject(err) : resolve()));
     });
   } else {
     const child = (deps.spawn || spawn)('xdg-open', [target], { detached: true, stdio: 'ignore' });

@@ -356,7 +356,13 @@ export async function checkStorageGuardAndNotify(upd, _testOverrides = null) {
   }
   const hasArchivableSubagents = Number(health.archivableSubagentCount || 0) > 0;
   const hasHighLsMemory = Number(health.lsMemoryMb || 0) >= conversationArchive.WARN_LS_MEMORY_MB;
-  const hasPressureWarning = Number(health.memoryPressureLevel || 0) >= 1;
+  const pressureLevelNum = Number(health.memoryPressureLevel || 0) || 0;
+  const warnReasons = Array.isArray(health.warnReasons) ? health.warnReasons : [];
+  const onlyMildOsFreeLow =
+    pressureLevelNum === 1 &&
+    warnReasons.length > 0 &&
+    warnReasons.every((r) => r === 'os-free-low');
+  const hasPressureWarning = pressureLevelNum >= 1 && !onlyMildOsFreeLow;
   if (!hasArchivableSubagents && !hasHighLsMemory && !hasPressureWarning) {
     return { shown: false, reason: 'nothing-archivable', health };
   }
@@ -397,6 +403,8 @@ export async function checkStorageGuardAndNotify(upd, _testOverrides = null) {
     fr: 'Fermer',
     de: 'Schließen',
     tr: 'Kapat',
+    vi: 'Đóng',
+    'pt-BR': 'Fechar',
   };
   const pressureLevel = Number(health.memoryPressureLevel || 0) || 0;
   const gomemlimitCurrent = typeof health.gomemlimitCurrent === 'string' ? health.gomemlimitCurrent : '';
