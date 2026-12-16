@@ -52,19 +52,31 @@ function createCoreChannelBuilders({ rootDir, pluginVersion, readConfig, bundleC
     if (!fs.existsSync(omniPath)) {
       return { minCode: '', codeHash: '' };
     }
+    const fdHelpRel = 'vendor/omni-viewer/file-delivery-helpers.js';
+    const fdHelpPath = path.join(rootDir, 'vendor', 'omni-viewer', 'file-delivery-helpers.js');
+    const hasFdHelp = fs.existsSync(fdHelpPath);
+    const fdRel = 'vendor/omni-viewer/file-delivery-client.js';
     const fdPath = path.join(rootDir, 'vendor', 'omni-viewer', 'file-delivery-client.js');
+    const hasFd = fs.existsSync(fdPath);
+    const fmpModelRel = 'vendor/omni-viewer/fast-model-picker-model.js';
+    const fmpModelPath = path.join(rootDir, 'vendor', 'omni-viewer', 'fast-model-picker-model.js');
+    const hasFmpModel = fs.existsSync(fmpModelPath);
+    const fmpRel = 'vendor/omni-viewer/fast-model-picker.js';
     const fmpPath = path.join(rootDir, 'vendor', 'omni-viewer', 'fast-model-picker.js');
-    const upstreamEntries = [
+    const hasFmp = fs.existsSync(fmpPath);
+    const baseEntries = [
       ...(fs.existsSync(urlPathPath) ? [{ rel: 'vendor/omni-viewer/omni-url-path.js', fullPath: urlPathPath }] : []),
       ...(fs.existsSync(auxOverlayPath) ? [{ rel: 'vendor/omni-viewer/omni-aux-overlay.js', fullPath: auxOverlayPath }] : []),
       ...(fs.existsSync(polishPath) ? [{ rel: 'vendor/omni-viewer/omni-artifact-polish.js', fullPath: polishPath }] : []),
       { rel: 'vendor/omni-viewer/omni-client.js', fullPath: omniPath },
     ];
-    const customEntries = [
-      ...(fs.existsSync(fdPath) ? [{ rel: 'vendor/omni-viewer/file-delivery-client.js', fullPath: fdPath }] : []),
-      ...(fs.existsSync(fmpPath) ? [{ rel: 'vendor/omni-viewer/fast-model-picker.js', fullPath: fmpPath }] : []),
+    const fileEntries = [
+      ...baseEntries,
+      ...(hasFdHelp ? [{ rel: fdHelpRel, fullPath: fdHelpPath }] : []),
+      ...(hasFd ? [{ rel: fdRel, fullPath: fdPath }] : []),
+      ...(hasFmpModel ? [{ rel: fmpModelRel, fullPath: fmpModelPath }] : []),
+      ...(hasFmp ? [{ rel: fmpRel, fullPath: fmpPath }] : []),
     ];
-    const fileEntries = [...upstreamEntries, ...customEntries];
     const sig = fileEntries.map((f) => `${f.rel}:${getFileSig(f.fullPath)}`).join('|');
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('omni');
@@ -77,11 +89,12 @@ function createCoreChannelBuilders({ rootDir, pluginVersion, readConfig, bundleC
       fileEntries,
       opts,
       compileFn: () => {
-        const rawUpstream = upstreamEntries.map((f) => fs.readFileSync(f.fullPath, 'utf8')).join(';\n');
-        const parts = [minifySingleSource(rawUpstream, { allowMemberProps: true })];
-        for (const entry of customEntries) {
-          parts.push(minifySingleSource(fs.readFileSync(entry.fullPath, 'utf8'), { allowMemberProps: false }));
-        }
+        const rawCombined = baseEntries.map((f) => fs.readFileSync(f.fullPath, 'utf8')).join(';\n');
+        const parts = [minifySingleSource(rawCombined, { allowMemberProps: true })];
+        if (hasFdHelp) parts.push(minifySingleSource(fs.readFileSync(fdHelpPath, 'utf8'), { allowMemberProps: false }));
+        if (hasFd) parts.push(minifySingleSource(fs.readFileSync(fdPath, 'utf8'), { allowMemberProps: false }));
+        if (hasFmpModel) parts.push(minifySingleSource(fs.readFileSync(fmpModelPath, 'utf8'), { allowMemberProps: false }));
+        if (hasFmp) parts.push(minifySingleSource(fs.readFileSync(fmpPath, 'utf8'), { allowMemberProps: false }));
         const minCode = parts.join(';\n');
         const codeHash = computeHash(minCode);
         return { minCode, codeHash };

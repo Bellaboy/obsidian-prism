@@ -13,6 +13,11 @@ enum RuntimeChannelFallback {
     static let watchedRelPaths: [String] = channelIds.map { "runtime-channels/\($0).js" } + [
         "vendor/omni-viewer/omni-url-path.js",
         "vendor/omni-viewer/omni-aux-overlay.js",
+        "vendor/omni-viewer/omni-artifact-polish.js",
+        "vendor/omni-viewer/file-delivery-helpers.js",
+        "vendor/omni-viewer/file-delivery-client.js",
+        "vendor/omni-viewer/fast-model-picker-model.js",
+        "vendor/omni-viewer/fast-model-picker.js",
         "vendor/thought-translator/tool-step-verbs.js",
         "vendor/thought-translator/thought-markdown-pills.js",
         "vendor/thought-translator/thought-stream-dom.js",
@@ -24,7 +29,7 @@ enum RuntimeChannelFallback {
     static func splitWrap(_ dir: String, _ mainSrc: String, _ ch: String) -> String {
         let parts: [String]
         switch ch {
-        case "o": parts = ["vendor/omni-viewer/omni-url-path.js", "vendor/omni-viewer/omni-aux-overlay.js"]
+        case "o": parts = ["vendor/omni-viewer/omni-url-path.js", "vendor/omni-viewer/omni-aux-overlay.js", "vendor/omni-viewer/omni-artifact-polish.js", "vendor/omni-viewer/file-delivery-helpers.js", "vendor/omni-viewer/file-delivery-client.js", "vendor/omni-viewer/fast-model-picker-model.js", "vendor/omni-viewer/fast-model-picker.js"]
         case "t": parts = ["vendor/thought-translator/thought-markdown-pills.js", "vendor/thought-translator/thought-stream-dom.js"]
         case "d": parts = ["vendor/inline-diff/inline-diff-styles.js", "vendor/inline-diff/inline-diff-renderer.js"]
         default: parts = []
@@ -39,6 +44,17 @@ enum RuntimeChannelFallback {
         if chunks.isEmpty { return mainSrc }
         chunks.append(mainSrc)
         return chunks.joined(separator: ";\n")
+    }
+
+    static let omniMountExtraJs: String =
+        "  try { if (window.__agPrismFileDelivery?.sync) window.__agPrismFileDelivery.sync(liveCfg); else if (window.__agPrismFileDeliveryFactory?.mountFileDeliveryClient) window.__agPrismFileDelivery = window.__agPrismFileDeliveryFactory.mountFileDeliveryClient({ doc: document, root: window, config: liveCfg }); } catch {}\n" +
+        "  try { if (window.__agPrismFastModelPicker?.sync) window.__agPrismFastModelPicker.sync(liveCfg); else if (window.__agPrismFastModelPickerFactory?.mountFastModelPicker) { window.__agPrismFastModelPicker = window.__agPrismFastModelPickerFactory.mountFastModelPicker({ doc: document, root: window }); window.__agPrismFastModelPicker.sync(liveCfg); } } catch {}\n"
+
+    static func extraNodeCandidates(_ home: String) -> [String] {
+        return [
+            (home as NSString).appendingPathComponent(".local/bin/node"),
+            (home as NSString).appendingPathComponent(".local/node/bin/node"),
+        ]
     }
 
     static func readCombinedCss(_ baseDir: String) throws -> String {

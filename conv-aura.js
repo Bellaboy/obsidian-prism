@@ -347,16 +347,12 @@
       const _pIn = readPhase(), initRunning = _pIn[0], initPhase = _pIn[1];
       popErr(convView);
 
-      const host = docRef.createElement('div');
-      host.className = 'ag-cs-conv-aura-host';
-      host.setAttribute('data-ag-no-i18n', '');
-      host.setAttribute('aria-hidden', 'true');
-      host.setAttribute(PH_A, initPhase);
-      for (const p of 'position:absolute|pointer-events:none|overflow:hidden|top:auto|bottom:0|left:0|right:0|height:32%'.split('|')) { const [k, v] = p.split(':'); host.style.setProperty(k, v, 'important'); }
+      const host = docRef.createElement('div'); host.className = 'ag-cs-conv-aura-host';
+      host.setAttribute('data-ag-no-i18n', ''); host.setAttribute('aria-hidden', 'true'); host.setAttribute(PH_A, initPhase);
+      for (const p of 'position:absolute|pointer-events:none|overflow:hidden|top:auto|bottom:0|left:0|right:0|height:32%'.split('|')) host.style.setProperty(...p.split(':'), 'important');
       const makeCanvas = (hidden) => {
-        const cv = (getD() || docRef).createElement('canvas');
-        cv.className = 'ag-cs-conv-glow';
-        if (cv.style) { cv.style.position = 'absolute'; cv.style.inset = '0'; cv.style.pointerEvents = 'none'; cv.style.imageRendering = 'auto'; if (hidden) cv.style.opacity = '0'; }
+        const cv = (getD() || docRef).createElement('canvas'); cv.className = 'ag-cs-conv-glow';
+        if (cv.style) cv.style.cssText = `position:absolute;inset:0;pointer-events:none;image-rendering:auto${hidden ? ';opacity:0' : ''}`;
         return cv;
       };
       let glowCanvas = makeCanvas(false);

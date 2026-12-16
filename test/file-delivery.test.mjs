@@ -44,19 +44,40 @@ test('revealLocalFile falls back to nearest ancestor dir when file is missing', 
     assert.equal(revealedCalls.length, 1);
 
     const missingPath = path.join(tmpDir, 'deleted', 'ghost.txt');
-    const missRes = await revealLocalFile({ filePath: missingPath }, { platform: 'win32', spawn: () => ({ on() {}, unref() {} }) });
+    const macCalls = [];
+    const missRes = await revealLocalFile(
+      { filePath: missingPath },
+      {
+        platform: process.platform,
+        spawn: () => ({ on() {}, unref() {} }),
+        execFile: (bin, args, cb) => { macCalls.push({ bin, args }); cb(null); },
+      }
+    );
     assert.equal(missRes.ok, true);
     assert.equal(missRes.action, 'reveal_parent');
     assert.equal(missRes.fallbackDir, tmpDir);
+    if (process.platform === 'darwin') {
+      assert.deepEqual(macCalls, [{ bin: 'open', args: [tmpDir] }]);
+    }
 
     const spawnedCalls = [];
+    const winFakeFs = {
+      existsSync: (p) => p === 'C:\\demo\\out',
+      statSync: (p) => ({ isDirectory: () => p === 'C:\\demo\\out' }),
+    };
     const dirRes = await revealLocalFile(
-      { filePath: tmpDir },
-      { platform: 'win32', spawn: (bin, args) => { spawnedCalls.push({ bin, args }); return { on() {}, unref() {} }; } }
+      { filePath: 'C:\\demo\\out' },
+      { platform: 'win32', fs: winFakeFs, spawn: (bin, args) => { spawnedCalls.push({ bin, args }); return { on() {}, unref() {} }; } }
     );
     assert.equal(dirRes.ok, true);
     assert.equal(dirRes.selected, false);
-    assert.deepEqual(spawnedCalls, [{ bin: 'explorer.exe', args: [tmpDir] }]);
+    assert.deepEqual(spawnedCalls, [{ bin: 'explorer.exe', args: ['C:\\demo\\out'] }]);
+
+    const macParsed = normalizeRawFilePath('file:///Users/demo/out.pdf', { platform: 'darwin' });
+    assert.equal(macParsed.ok, true);
+    assert.equal(macParsed.resolvedPath, '/Users/demo/out.pdf');
+    assert.equal(fileDeliveryClient.isValidLocalFileRef('/Users/demo/out.pdf'), true);
+    assert.equal(fileDeliveryClient.toLocalFileUri('/Users/demo/out.pdf'), 'file:///Users/demo/out.pdf');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

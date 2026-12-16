@@ -394,7 +394,7 @@ enum CdpHelper {
         return String(h, radix: 36)
     }
 
-    private static let canonicalLangValues = ["auto","zh-CN","zh-TW","en","ja","ko","es","fr","de","tr","vi","pt-BR"]
+    private static let canonicalLangValues = ["auto","zh-CN","en"]
     private static let onOffValues = ["on","off"]
     private static let autoOnOffValues = ["auto","on","off"]
     private static let strictOnBoolKeys = ["ignoreReducedMotion","sidebarCompact","codeLigatures","autoArchiveOnExit","prismDockPinned","telemetrySpeedCard"]
@@ -1113,7 +1113,8 @@ enum CdpHelper {
                 if !dir.isEmpty { candidates.append((dir as NSString).appendingPathComponent("node")) }
             }
         }
-        candidates.append(contentsOf: ["/opt/homebrew/bin/node", "/usr/local/bin/node",
+        candidates.append(contentsOf: ["/opt/homebrew/bin/node", "/usr/local/bin/node"] +
+            RuntimeChannelFallback.extraNodeCandidates(home) + [
             (home as NSString).appendingPathComponent(".volta/bin/node"),
             (home as NSString).appendingPathComponent(".local/share/fnm/aliases/default/bin/node"),
             (home as NSString).appendingPathComponent("Library/Application Support/fnm/aliases/default/bin/node")])
@@ -1686,6 +1687,7 @@ enum CdpHelper {
         sb.append(
             "\n    if (window.__agPrismOmni && typeof window.__agPrismOmni === 'object') { try { window.__agPrismOmni.codeHash = nextHash; } catch {} }\n" +
             "  }\n  try { window.__agPrismOmni?.sync?.(liveCfg, serverMeta); } catch {}\n" +
+            RuntimeChannelFallback.omniMountExtraJs +
             "  if (liveCfg && liveCfg.omniModule === 'off') return { ok: true, status: 'disabled' };\n" +
             "  return { ok: true, status: reused ? 'synced' : (window.__agPrismOmni ? 'mounted' : 'ready') };\n})()"
         )

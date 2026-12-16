@@ -262,6 +262,7 @@ test('gesture state machine routes short-click to fast menu, long-press to perio
     },
     getElementById: () => null,
     createElement: makeEl,
+    createElementNS: (_ns, t) => makeEl(t),
     querySelector: () => null,
     querySelectorAll: (sel) => (sel === '[data-testid="model-selector-trigger"]' ? [trig] : []),
   };

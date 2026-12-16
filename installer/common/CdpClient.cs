@@ -3486,7 +3486,7 @@ namespace AgyClaudeStyle
         {
             string clientSource = ReadSafeFile(baseDir, "vendor/omni-viewer/omni-client.js");
             if (string.IsNullOrEmpty(clientSource)) return "";
-            clientSource = PrependParts(baseDir, clientSource, "vendor/omni-viewer/", "omni-url-path.js", "omni-aux-overlay.js");
+            clientSource = PrependParts(baseDir, clientSource, "vendor/omni-viewer/", "omni-url-path.js", "omni-aux-overlay.js", "omni-artifact-polish.js", "file-delivery-helpers.js", "file-delivery-client.js", "fast-model-picker-model.js", "fast-model-picker.js");
             Dictionary<string, object> config = ReadConfig(baseDir, manifest);
             string cfgJson = MiniJson.Stringify(config, false);
             string hashJson = MiniJson.StringifyString(ComputeHash(clientSource));
@@ -3504,6 +3504,8 @@ namespace AgyClaudeStyle
                 "  if (!reused) {\n    try { prev?.destroy?.(); } catch {}\n    ").Append(clientSource).Append(
                 "\n    if (window.__agPrismOmni && typeof window.__agPrismOmni === 'object') { try { window.__agPrismOmni.codeHash = nextHash; } catch {} }\n" +
                 "  }\n  try { window.__agPrismOmni?.sync?.(liveCfg, serverMeta); } catch {}\n" +
+                "  try { if (window.__agPrismFileDelivery?.sync) window.__agPrismFileDelivery.sync(liveCfg); else if (window.__agPrismFileDeliveryFactory?.mountFileDeliveryClient) window.__agPrismFileDelivery = window.__agPrismFileDeliveryFactory.mountFileDeliveryClient({ doc: document, root: window, config: liveCfg }); } catch {}\n" +
+                "  try { if (window.__agPrismFastModelPicker?.sync) window.__agPrismFastModelPicker.sync(liveCfg); else if (window.__agPrismFastModelPickerFactory?.mountFastModelPicker) { window.__agPrismFastModelPicker = window.__agPrismFastModelPickerFactory.mountFastModelPicker({ doc: document, root: window }); window.__agPrismFastModelPicker.sync(liveCfg); } } catch {}\n" +
                 "  if (liveCfg && liveCfg.omniModule === 'off') return { ok: true, status: 'disabled' };\n" +
                 "  return { ok: true, status: reused ? 'synced' : (window.__agPrismOmni ? 'mounted' : 'ready') };\n})()");
             return sb.ToString();
