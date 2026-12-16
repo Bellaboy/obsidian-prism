@@ -283,7 +283,7 @@
 
     function extractLocalTarget(rawEl) {
       const el = rawEl && rawEl.nodeType === 1 ? rawEl : rawEl?.parentElement;
-      if (!el || el.closest?.('[data-testid="agent-input-box"], [contenteditable="true"], .ag-fd-menu, .ag-prism-dock-panel')) {
+      if (!el || el.closest?.('[data-testid="agent-input-box"], [contenteditable="true"], .ag-fd-menu, .ag-prism-dock-panel, .ag-omni-menu, .ag-fmp-menu, [data-omni-ignore], aside, nav, [role="navigation"], [role="tablist"], [data-testid*="sidebar" i], [data-testid*="conversation-list" i], [data-testid*="history" i]')) {
         return null;
       }
       const fdCard = el.closest?.('.ag-fd-card');
@@ -649,7 +649,7 @@
     function onWinClickCapture(ev) {
       if (destroyed || !enabled) return;
       if (activeMenu && !ev.target?.closest?.('.ag-fd-menu')) closeMenu();
-      if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
+      if (ev.defaultPrevented || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
       if (ev.target?.closest?.('[data-ag-fd-bypass="1"]')) return;
       let sel = '';
       try { sel = String(win.getSelection?.()?.toString?.() || '').trim(); } catch {}

@@ -22,6 +22,7 @@
   const STANDALONE_DIR_RE = new RegExp(
     `^([A-Za-z]:[\\\\/](?:[^\\\\/\\s<>"'\`|?*:\\r\\n]+[\\\\/]?)+|\\/${POSIX_ABS_SEG}\\/(?:[^/\\s<>"'\`|?*:\\r\\n]+\\/?)+)$`
   );
+  const POSIX_ABS_PATH_RE = new RegExp(`^\\/${POSIX_ABS_SEG}\\/[^\\s]+`);
   const PILL_SELECTOR = 'button.inline-pill, a.inline-pill, [data-testid="entity-pill"], button[data-uri], a[data-uri], [data-file-uri], [data-file-path]';
 
   const TEXT_FILE_EXTS = new Set([
@@ -48,7 +49,7 @@
     if (/^file:\/\/\/[A-Za-z](?::|%3A)[\\/]/i.test(s)) return true;
     if (/^file:\/\/\/[^/\s]+\/[^/\s]+/i.test(s)) return true;
     if (/^[A-Za-z]:[\\/]/.test(s)) return true;
-    if (/^\/(?!\/)[^\s]+\/[^\s]+/.test(s) && !/^\/(?:api|static|assets|v\d+)\//i.test(s)) return true;
+    if (POSIX_ABS_PATH_RE.test(s)) return true;
     return false;
   }
 

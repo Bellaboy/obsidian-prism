@@ -212,6 +212,13 @@ test('left-click and right-click context menu dispatch side_pane for text files 
         if (sel.includes('button[data-uri]') && this.tagName === 'BUTTON' && this.hasAttribute('data-uri')) return this;
         if (sel === 'code' && this.tagName === 'CODE') return this;
         if (sel.includes('.prose') && (this.className.split(/\s+/).includes('prose') || this.parentElement?.className?.split(/\s+/).includes('prose'))) return this;
+        if (sel.includes('aside')) {
+          let cur = this;
+          while (cur) {
+            if (cur.tagName === 'ASIDE' || cur.tagName === 'NAV' || cur.getAttribute?.('role') === 'navigation') return cur;
+            cur = cur.parentElement;
+          }
+        }
         return null;
       },
       querySelectorAll() { return []; },
@@ -321,6 +328,23 @@ test('left-click and right-click context menu dispatch side_pane for text files 
 
     // Trailing slash directory named README/ routes to reveal, not side_pane
     assert.equal(fileDeliveryClient.resolveDefaultOpenMode('G:\\thesis\\maglev\\README\\'), 'reveal');
+
+    // Relative app routes (e.g. /conversation/<id>) and sidebar clicks must NOT be intercepted
+    assert.equal(fileDeliveryClient.isValidLocalFileRef('/conversation/abc-123'), false);
+    assert.equal(fileDeliveryClient.isValidLocalFileRef('/chat/session-1'), false);
+    let convLinkPrevented = false;
+    const convLink = makeEl('a', { href: '/conversation/12345678-1234-1234-1234-1234567890ab' });
+    clickHandler({ button: 0, target: convLink, preventDefault() { convLinkPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {} });
+    assert.equal(convLinkPrevented, false, 'relative conversation route link must not be intercepted');
+    assert.equal(rpcCalls.filter((c) => c.action === 'revealLocalFile').length, 3);
+
+    const sidebar = makeEl('aside');
+    const sidebarPill = makeEl('button', { 'data-uri': 'file:///C:/repo/guide.md', title: 'G:\\thesis\\maglev' });
+    sidebar.appendChild(sidebarPill);
+    let sidebarPrevented = false;
+    clickHandler({ button: 0, target: sidebarPill, preventDefault() { sidebarPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {} });
+    assert.equal(sidebarPrevented, false, 'sidebar navigation clicks must not be intercepted');
+    assert.equal(rpcCalls.filter((c) => c.action === 'revealLocalFile').length, 3);
 
     ctxHandler({ target: mdLink, clientX: 50, clientY: 50, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
     const mdMenu = body.children.find((c) => c.className === 'ag-fd-menu');
