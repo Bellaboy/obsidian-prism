@@ -213,9 +213,12 @@ test('left-click and right-click context menu dispatch side_pane for text files 
         if (sel === 'code' && this.tagName === 'CODE') return this;
         if (sel.includes('.prose') && (this.className.split(/\s+/).includes('prose') || this.parentElement?.className?.split(/\s+/).includes('prose'))) return this;
         if (sel.includes('aside')) {
+          const skipSidebarSplit = sel.includes(':not([data-testid="sidebar-split"])');
           let cur = this;
           while (cur) {
+            const tid = String(cur.getAttribute?.('data-testid') || '').toLowerCase();
             if (cur.tagName === 'ASIDE' || cur.tagName === 'NAV' || cur.getAttribute?.('role') === 'navigation') return cur;
+            if (tid.includes('sidebar') && !(skipSidebarSplit && tid === 'sidebar-split')) return cur;
             cur = cur.parentElement;
           }
         }
@@ -345,6 +348,27 @@ test('left-click and right-click context menu dispatch side_pane for text files 
     clickHandler({ button: 0, target: sidebarPill, preventDefault() { sidebarPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {} });
     assert.equal(sidebarPrevented, false, 'sidebar navigation clicks must not be intercepted');
     assert.equal(rpcCalls.filter((c) => c.action === 'revealLocalFile').length, 3);
+
+    // Outer host split container [data-testid="sidebar-split"] wraps conversation-view and must NOT disable interception
+    const sidebarSplit = makeEl('div', { 'data-testid': 'sidebar-split' });
+    const convInSplit = makeEl('div', { 'data-testid': 'conversation-view' });
+    const pptxInSplit = makeEl('button', { 'data-uri': 'file:///g%3A/thesis/maglev/slides.pptx' });
+    sidebarSplit.appendChild(convInSplit);
+    convInSplit.appendChild(pptxInSplit);
+    let splitPrevented = false;
+    clickHandler({ button: 0, target: pptxInSplit, preventDefault() { splitPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {} });
+    assert.equal(splitPrevented, true, 'file pill inside sidebar-split conversation view must be intercepted');
+    assert.equal(rpcCalls.filter((c) => c.action === 'revealLocalFile').length, 4);
+    assert.equal(rpcCalls.filter((c) => c.action === 'revealLocalFile')[3].filePath, 'g:\\thesis\\maglev\\slides.pptx');
+
+    // Actual sidebar list [data-testid="conversation-list-sidebar"] must still be excluded
+    const convListSidebar = makeEl('div', { 'data-testid': 'conversation-list-sidebar' });
+    const rowInListSidebar = makeEl('button', { 'data-uri': 'file:///g%3A/thesis/maglev/slides.pptx' });
+    convListSidebar.appendChild(rowInListSidebar);
+    let listSidebarPrevented = false;
+    clickHandler({ button: 0, target: rowInListSidebar, preventDefault() { listSidebarPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {} });
+    assert.equal(listSidebarPrevented, false, 'conversation-list-sidebar clicks must remain excluded');
+    assert.equal(rpcCalls.filter((c) => c.action === 'revealLocalFile').length, 4);
 
     ctxHandler({ target: mdLink, clientX: 50, clientY: 50, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
     const mdMenu = body.children.find((c) => c.className === 'ag-fd-menu');
