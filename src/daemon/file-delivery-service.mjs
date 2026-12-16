@@ -1,4 +1,5 @@
 // 对话轮次交付文件解析、资源管理器定位与安全默认打开服务（L3 守护进程服务，零 Electron 依赖）
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -152,6 +153,255 @@ function spawnDetachedExplorer(args, { windowsHide = false, spawnFn = spawn } = 
   if (child && typeof child.unref === 'function') child.unref();
 }
 
+const WIN_REVEAL_EXPLORER_CS = [
+  'using System;',
+  'using System.IO;',
+  'using System.Reflection;',
+  'using System.Runtime.InteropServices;',
+  'internal static class WinRevealExplorer {',
+  '  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]',
+  '  private static extern int SHParseDisplayName(string name, IntPtr pbc, out IntPtr ppidl, uint sfgaoIn, out uint psfgaoOut);',
+  '  [DllImport("shell32.dll")]',
+  '  private static extern int SHOpenFolderAndSelectItems(IntPtr pidlFolder, uint cidl, [MarshalAs(UnmanagedType.LPArray)] IntPtr[] apidl, uint dwFlags);',
+  '  [DllImport("shell32.dll")]',
+  '  private static extern IntPtr ILFindLastID(IntPtr pidl);',
+  '  [DllImport("ole32.dll")]',
+  '  private static extern void CoTaskMemFree(IntPtr pv);',
+  '  [DllImport("user32.dll")]',
+  '  private static extern bool IsIconic(IntPtr hWnd);',
+  '  [DllImport("user32.dll")]',
+  '  private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);',
+  '  [DllImport("user32.dll")]',
+  '  private static extern IntPtr GetForegroundWindow();',
+  '  [DllImport("user32.dll")]',
+  '  private static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr lpdwProcessId);',
+  '  [DllImport("kernel32.dll")]',
+  '  private static extern uint GetCurrentThreadId();',
+  '  [DllImport("user32.dll")]',
+  '  private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);',
+  '  [DllImport("user32.dll")]',
+  '  private static extern bool BringWindowToTop(IntPtr hWnd);',
+  '  [DllImport("user32.dll")]',
+  '  private static extern bool SetForegroundWindow(IntPtr hWnd);',
+  '  [DllImport("user32.dll", SetLastError = true)]',
+  '  private static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);',
+  '  private static string NormPath(string raw) {',
+  '    if (string.IsNullOrWhiteSpace(raw)) return null;',
+  '    try {',
+  '      if (!Path.IsPathRooted(raw)) return null;',
+  '      string full = Path.GetFullPath(raw).TrimEnd(\'\\\\\');',
+  '      if (full.Length == 2 && full[1] == \':\') full += "\\\\";',
+  '      return full;',
+  '    } catch { return null; }',
+  '  }',
+  '  private static void FocusWindow(IntPtr hwnd) {',
+  '    if (hwnd == IntPtr.Zero) return;',
+  '    if (IsIconic(hwnd)) ShowWindow(hwnd, 9); else ShowWindow(hwnd, 5);',
+  '    IntPtr fg = GetForegroundWindow();',
+  '    uint curTid = GetCurrentThreadId();',
+  '    uint fgTid = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, IntPtr.Zero) : 0;',
+  '    uint tgtTid = GetWindowThreadProcessId(hwnd, IntPtr.Zero);',
+  '    bool attFg = false, attTgt = false;',
+  '    try {',
+  '      if (fgTid != 0 && fgTid != curTid) attFg = AttachThreadInput(curTid, fgTid, true);',
+  '      if (tgtTid != 0 && tgtTid != curTid && tgtTid != fgTid) attTgt = AttachThreadInput(curTid, tgtTid, true);',
+  '      BringWindowToTop(hwnd);',
+  '      SetForegroundWindow(hwnd);',
+  '      SwitchToThisWindow(hwnd, true);',
+  '    } finally {',
+  '      if (attTgt) AttachThreadInput(curTid, tgtTid, false);',
+  '      if (attFg) AttachThreadInput(curTid, fgTid, false);',
+  '    }',
+  '  }',
+  '  private static bool OpenViaShellApi(string folderPath, string targetPath, bool isDir) {',
+  '    IntPtr folderPidl = IntPtr.Zero, itemPidl = IntPtr.Zero;',
+  '    try {',
+  '      uint sfgao;',
+  '      if (SHParseDisplayName(folderPath, IntPtr.Zero, out folderPidl, 0, out sfgao) != 0 || folderPidl == IntPtr.Zero) return false;',
+  '      if (isDir) return SHOpenFolderAndSelectItems(folderPidl, 0, null, 0) == 0;',
+  '      if (SHParseDisplayName(targetPath, IntPtr.Zero, out itemPidl, 0, out sfgao) != 0 || itemPidl == IntPtr.Zero) return SHOpenFolderAndSelectItems(folderPidl, 0, null, 0) == 0;',
+  '      IntPtr child = ILFindLastID(itemPidl);',
+  '      return SHOpenFolderAndSelectItems(folderPidl, 1, new[] { child }, 0) == 0;',
+  '    } finally {',
+  '      if (itemPidl != IntPtr.Zero) CoTaskMemFree(itemPidl);',
+  '      if (folderPidl != IntPtr.Zero) CoTaskMemFree(folderPidl);',
+  '    }',
+  '  }',
+  '  private static IntPtr FindExistingExplorer(string folderPath, out object matchedDoc, out object matchedFolder) {',
+  '    matchedDoc = null; matchedFolder = null;',
+  '    try {',
+  '      Type shellType = Type.GetTypeFromProgID("Shell.Application");',
+  '      if (shellType == null) return IntPtr.Zero;',
+  '      object shell = Activator.CreateInstance(shellType);',
+  '      object windows = shellType.InvokeMember("Windows", BindingFlags.InvokeMethod, null, shell, null);',
+  '      int count = Convert.ToInt32(windows.GetType().InvokeMember("Count", BindingFlags.GetProperty, null, windows, null));',
+  '      for (int i = 0; i < count; i++) {',
+  '        try {',
+  '          object w = windows.GetType().InvokeMember("Item", BindingFlags.InvokeMethod, null, windows, new object[] { i });',
+  '          if (w == null) continue;',
+  '          string fullName = Convert.ToString(w.GetType().InvokeMember("FullName", BindingFlags.GetProperty, null, w, null) ?? "");',
+  '          if (!fullName.EndsWith("\\\\explorer.exe", StringComparison.OrdinalIgnoreCase)) continue;',
+  '          object doc = w.GetType().InvokeMember("Document", BindingFlags.GetProperty, null, w, null);',
+  '          if (doc == null) continue;',
+  '          object folder = doc.GetType().InvokeMember("Folder", BindingFlags.GetProperty, null, doc, null);',
+  '          if (folder == null) continue;',
+  '          object self = folder.GetType().InvokeMember("Self", BindingFlags.GetProperty, null, folder, null);',
+  '          string openPath = NormPath(Convert.ToString(self.GetType().InvokeMember("Path", BindingFlags.GetProperty, null, self, null) ?? ""));',
+  '          if (string.Equals(openPath, folderPath, StringComparison.OrdinalIgnoreCase)) {',
+  '            IntPtr hwnd = new IntPtr(Convert.ToInt64(w.GetType().InvokeMember("HWND", BindingFlags.GetProperty, null, w, null)));',
+  '            matchedDoc = doc; matchedFolder = folder;',
+  '            return hwnd;',
+  '          }',
+  '        } catch {}',
+  '      }',
+  '    } catch {}',
+  '    return IntPtr.Zero;',
+  '  }',
+  '  [STAThread]',
+  '  private static int Main(string[] args) {',
+  '    if (args == null || args.Length < 2) return 2;',
+  '    bool isDir = string.Equals(args[0], "dir", StringComparison.OrdinalIgnoreCase);',
+  '    string target = NormPath(args[1]);',
+  '    if (string.IsNullOrEmpty(target)) return 2;',
+  '    string folderPath = isDir ? target : NormPath(Path.GetDirectoryName(target));',
+  '    if (string.IsNullOrEmpty(folderPath)) return 2;',
+  '    string leaf = isDir ? null : Path.GetFileName(target);',
+  '    object doc, folder;',
+  '    IntPtr existingHwnd = FindExistingExplorer(folderPath, out doc, out folder);',
+  '    if (existingHwnd != IntPtr.Zero) {',
+  '      bool selected = isDir;',
+  '      if (!isDir && doc != null && folder != null && !string.IsNullOrEmpty(leaf)) {',
+  '        try {',
+  '          object item = folder.GetType().InvokeMember("ParseName", BindingFlags.InvokeMethod, null, folder, new object[] { leaf });',
+  '          if (item != null) {',
+  '            doc.GetType().InvokeMember("SelectItem", BindingFlags.InvokeMethod, null, doc, new object[] { item, 29 });',
+  '            selected = true;',
+  '          }',
+  '        } catch {}',
+  '      }',
+  '      if (!selected) OpenViaShellApi(folderPath, target, false);',
+  '      FocusWindow(existingHwnd);',
+  '      return 0;',
+  '    }',
+  '    if (OpenViaShellApi(folderPath, target, isDir)) {',
+  '      IntPtr openedHwnd = FindExistingExplorer(folderPath, out doc, out folder);',
+  '      if (openedHwnd != IntPtr.Zero) FocusWindow(openedHwnd);',
+  '      return 0;',
+  '    }',
+  '    return 1;',
+  '  }',
+  '}',
+  '',
+].join('\n');
+
+const WIN_REVEAL_HASH = crypto.createHash('sha256').update(WIN_REVEAL_EXPLORER_CS).digest('hex').slice(0, 12);
+let winRevealBuildPromise = null;
+
+function findWindowsCscPath(fsImpl = fs) {
+  const winDir = process.env.WINDIR || 'C:\\Windows';
+  const candidates = [
+    path.win32.join(winDir, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),
+    path.win32.join(winDir, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe'),
+  ];
+  for (const c of candidates) {
+    try {
+      if (fsImpl.existsSync(c)) return c;
+    } catch {}
+  }
+  return '';
+}
+
+export async function ensureWinRevealHelperExe(deps = {}) {
+  const fsImpl = deps.fs || fs;
+  const execFn = deps.execFile || execFile;
+  const cacheDir = deps.cacheDir || path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'obsidian-prism', 'cache');
+  const exePath = path.join(cacheDir, `win-reveal-explorer-${WIN_REVEAL_HASH}.exe`);
+  try {
+    if (fsImpl.existsSync(exePath)) return exePath;
+  } catch {}
+  if (!deps.cacheDir && !deps.fs && !deps.execFile && winRevealBuildPromise) return winRevealBuildPromise;
+
+  const build = (async () => {
+    const cscPath = deps.cscPath || findWindowsCscPath(fsImpl);
+    if (!cscPath) return '';
+    try {
+      fsImpl.mkdirSync(cacheDir, { recursive: true });
+      const tag = `${process.pid}-${Date.now()}`;
+      const csPath = path.join(cacheDir, `win-reveal-explorer-${WIN_REVEAL_HASH}-${tag}.cs`);
+      const tmpExe = path.join(cacheDir, `win-reveal-explorer-${WIN_REVEAL_HASH}-${tag}.tmp.exe`);
+      fsImpl.writeFileSync(csPath, WIN_REVEAL_EXPLORER_CS, 'utf8');
+      try {
+        await new Promise((resolve, reject) => {
+          execFn(
+            cscPath,
+            ['/nologo', '/optimize+', '/target:winexe', `/out:${tmpExe}`, csPath],
+            { windowsHide: true, timeout: 15000 },
+            (err) => (err ? reject(err) : resolve())
+          );
+        });
+        try {
+          fsImpl.renameSync(tmpExe, exePath);
+        } catch {
+          if (!fsImpl.existsSync(exePath)) return '';
+          try { fsImpl.unlinkSync(tmpExe); } catch {}
+        }
+        return fsImpl.existsSync(exePath) ? exePath : '';
+      } finally {
+        try { fsImpl.unlinkSync(csPath); } catch {}
+        try { if (fsImpl.existsSync(tmpExe)) fsImpl.unlinkSync(tmpExe); } catch {}
+      }
+    } catch {
+      return '';
+    }
+  })();
+
+  if (!deps.cacheDir && !deps.fs && !deps.execFile) {
+    winRevealBuildPromise = build;
+    try { return await build; } finally { winRevealBuildPromise = null; }
+  }
+  return build;
+}
+
+export async function revealWindowsPath(target, isDir = false, deps = {}) {
+  const fallbackArgs = isDir ? [target] : [`/select,${target}`];
+  const spawnFn = deps.spawn || spawn;
+  const allowSmart = deps.useSmartReveal !== false && (!deps.spawn || Boolean(deps.winRevealHelper || deps.useSmartReveal));
+  if (!allowSmart) {
+    spawnDetachedExplorer(fallbackArgs, { windowsHide: false, spawnFn });
+    return { method: 'explorer' };
+  }
+  const helperExe = typeof deps.winRevealHelper === 'string'
+    ? deps.winRevealHelper
+    : await ensureWinRevealHelperExe(deps);
+  if (!helperExe) {
+    spawnDetachedExplorer(fallbackArgs, { windowsHide: false, spawnFn });
+    return { method: 'explorer' };
+  }
+  const mode = isDir ? 'dir' : 'file';
+  let fellBack = false;
+  const fallback = () => {
+    if (fellBack) return;
+    fellBack = true;
+    spawnDetachedExplorer(fallbackArgs, { windowsHide: false, spawnFn });
+  };
+  try {
+    const child = spawnFn(helperExe, [mode, target], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    if (child && typeof child.on === 'function') {
+      child.on('error', fallback);
+      child.on('exit', (code) => { if (code && code !== 0) fallback(); });
+    }
+    if (child && typeof child.unref === 'function') child.unref();
+    return { method: 'shell_helper', helperExe };
+  } catch {
+    fallback();
+    return { method: 'explorer' };
+  }
+}
+
 export async function revealLocalFile(payload = {}, deps = {}) {
   const platform = deps.platform || process.platform;
   const fsImpl = deps.fs || fs;
@@ -176,8 +426,7 @@ export async function revealLocalFile(payload = {}, deps = {}) {
 
   if (stat) {
     if (platform === 'win32') {
-      const args = stat.isDirectory() ? [target] : [`/select,${target}`];
-      spawnDetachedExplorer(args, { windowsHide: false, spawnFn: deps.spawn });
+      await revealWindowsPath(target, stat.isDirectory(), deps);
     } else if (platform === 'darwin') {
       const execFn = deps.execFile || execFile;
       await new Promise((resolve, reject) => {
@@ -195,7 +444,7 @@ export async function revealLocalFile(payload = {}, deps = {}) {
   const fallbackDir = findNearestExistingAncestorDir(target, fsImpl, pathImpl);
   if (!fallbackDir) return { ok: false, notFound: true, error: 'target_and_parent_not_found', resolvedPath: target };
   if (platform === 'win32') {
-    spawnDetachedExplorer([fallbackDir], { windowsHide: false, spawnFn: deps.spawn });
+    await revealWindowsPath(fallbackDir, true, deps);
   } else if (platform === 'darwin') {
     const execFn = deps.execFile || execFile;
     await new Promise((resolve, reject) => {

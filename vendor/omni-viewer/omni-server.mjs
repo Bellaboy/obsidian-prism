@@ -6,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { revealWindowsPath } from '../../src/daemon/file-delivery-service.mjs';
 import {
   DEFAULT_HEAD_BYTES,
   normalizeViewerLang,
@@ -793,10 +794,7 @@ export class OmniServer {
       }
       if (process.platform === 'win32') {
         const winPath = realTarget.replace(/\//g, '\\');
-        const args = isDir ? [winPath] : [`/select,${winPath}`];
-        const child = spawn('explorer.exe', args, { detached: true, stdio: 'ignore', windowsHide: false });
-        child.on('error', () => {});
-        child.unref();
+        await revealWindowsPath(winPath, isDir);
       } else if (process.platform === 'darwin') {
         const args = isDir ? [realTarget] : ['-R', realTarget];
         const child = spawn('open', args, { detached: true, stdio: 'ignore' });

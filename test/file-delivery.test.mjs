@@ -7,6 +7,8 @@ import { createRequire } from 'node:module';
 import {
   normalizeRawFilePath,
   revealLocalFile,
+  revealWindowsPath,
+  ensureWinRevealHelperExe,
   openLocalFileDefault,
   collectTurnOutputFiles,
   handleFileDeliveryAction,
@@ -528,5 +530,47 @@ test('file-delivery-client avoids getComputedStyle thrashing on empty toolbars a
     assert.equal(gcsCalls, 0);
   } finally {
     client.destroy();
+  }
+});
+
+test('revealWindowsPath dispatches Shell helper to reuse/focus existing Explorer window and falls back to explorer.exe on failure', async () => {
+  const calls = [];
+  const handlers = new Map();
+  const fakeSpawn = (bin, args) => {
+    calls.push({ bin, args });
+    return {
+      on(ev, fn) { handlers.set(`${calls.length - 1}:${ev}`, fn); },
+      unref() {},
+    };
+  };
+
+  const rFile = await revealWindowsPath('C:\\demo\\paper.docx', false, {
+    winRevealHelper: 'C:\\cache\\win-reveal-explorer.exe',
+    spawn: fakeSpawn,
+  });
+  assert.equal(rFile.method, 'shell_helper');
+  assert.deepEqual(calls[0], { bin: 'C:\\cache\\win-reveal-explorer.exe', args: ['file', 'C:\\demo\\paper.docx'] });
+
+  const rDir = await revealWindowsPath('C:\\demo\\out', true, {
+    winRevealHelper: 'C:\\cache\\win-reveal-explorer.exe',
+    spawn: fakeSpawn,
+  });
+  assert.equal(rDir.method, 'shell_helper');
+  assert.deepEqual(calls[1], { bin: 'C:\\cache\\win-reveal-explorer.exe', args: ['dir', 'C:\\demo\\out'] });
+
+  // Simulate non-zero exit on helper -> automatic fallback to explorer.exe
+  handlers.get('0:exit')?.(1);
+  assert.deepEqual(calls[2], { bin: 'explorer.exe', args: ['/select,C:\\demo\\paper.docx'] });
+
+  if (process.platform === 'win32') {
+    const tmpCache = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-reveal-cache-'));
+    try {
+      const exe1 = await ensureWinRevealHelperExe({ cacheDir: tmpCache });
+      assert.ok(exe1 && fs.existsSync(exe1), 'Windows csc.exe must compile cached win-reveal-explorer helper');
+      const exe2 = await ensureWinRevealHelperExe({ cacheDir: tmpCache });
+      assert.equal(exe2, exe1, 'second call must reuse cached exe without recompiling');
+    } finally {
+      fs.rmSync(tmpCache, { recursive: true, force: true });
+    }
   }
 });
