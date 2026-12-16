@@ -211,7 +211,13 @@
       if (es && typeof es.length === 'number') { let rw = NaN; for (let i = es.length - 1; i >= 0; i--) { const w0 = readEntryW(es[i]); if (isNum(w0) && w0 >= 0) { rw = w0; break; } } if (isNum(rw)) { tier.pW = rw; tier.hW = !0; } } else tier.hW = !1;
       if (!tier.raf && !off()) { if (W?.requestAnimationFrame) { let rn = !1; const id = W.requestAnimationFrame(() => { rn = !0; apT(tier, !1); }); tier.raf = rn ? 0 : id; } else apT(tier, !1); }
     };
-    const eWR = () => { if (!wrOff && W && isFn(W.addEventListener)) wrOff = on(W, 'resize', () => { for (const it of iV()) scT(it, null); for (const et of ET.values()) scT(et, null); }, { passive: !0 }); };
+    const eWR = () => {
+      if (wrOff) return;
+      const u = [];
+      if (W && isFn(W.addEventListener)) u.push(on(W, 'resize', () => { for (const it of iV()) scT(it, null); for (const et of ET.values()) scT(et, null); }, { passive: !0 }));
+      if (D && isFn(D.addEventListener)) u.push(on(D, 'scroll', (ev) => { const tg = ev?.target; for (const it of iV()) if (iCO(it) && (!tg || tg === D || tg.contains?.(it.host))) scT(it, null); }, { passive: !0, capture: !0 }));
+      if (u.length) wrOff = () => { u.forEach(cTry); };
+    };
     const atT = (tier) => {
       if (!W || !tier?.anc || off()) return;
       if (!tier.ro) { const b = gBus(); if (b?.observeSize) { cTry(() => { tier.ro = { disconnect: b.observeSize(tier.anc, (sz, en) => scT(tier, [en || { borderBoxSize: [{ inlineSize: sz.width }] }])) }; }); } else if (isFn(W.ResizeObserver)) { cTry(() => { tier.ro = new W.ResizeObserver((es) => scT(tier, es)); tier.ro.observe(tier.anc); }); } }

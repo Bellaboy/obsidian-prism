@@ -276,11 +276,29 @@
   };
 
   const cfm = new WeakMap();
+  const FIT_FIX_PROPS = ['position', 'top', 'right', 'bottom', 'left'];
+  const FIT_ALL_PROPS = [...FIT_FIX_PROPS, 'margin-right', 'max-width'];
   const clearCardFit = (c) => {
     cfm.delete(c);
     const s = c?.style;
-    if (s?.removeProperty) for (const p of ['margin-right', 'max-width']) s.removeProperty(p);
-    else if (s) s.marginRight = s.maxWidth = '';
+    if (s?.removeProperty) for (const p of FIT_ALL_PROPS) s.removeProperty(p);
+    else if (s) s.position = s.top = s.right = s.bottom = s.left = s.marginRight = s.maxWidth = '';
+  };
+  const hasFixedCbAncestor = (el, win) => {
+    const gcs = win?.getComputedStyle || (typeof getComputedStyle === FN_TYPE ? getComputedStyle : null);
+    if (!isFn(gcs)) return false;
+    for (let p = el?.parentElement; p && p.tagName !== 'HTML' && p.tagName !== 'BODY'; p = p.parentElement) {
+      try {
+        const cs = gcs(p);
+        if (!cs) continue;
+        if ((cs.transform && cs.transform !== 'none') ||
+            (cs.filter && cs.filter !== 'none') ||
+            (cs.backdropFilter && cs.backdropFilter !== 'none') ||
+            (cs.perspective && cs.perspective !== 'none') ||
+            /(?:paint|layout|strict|content)/.test(cs.contain || '')) return true;
+      } catch {}
+    }
+    return false;
   };
   const fitCardPopup = (it, c, win, convSel) => {
     const s = c?.style;
@@ -289,17 +307,31 @@
     if (!hr || (!hr.width && !hr.left && !hr.right)) return;
     const mr = parseFloat(s.getPropertyValue?.('margin-right')) || 0;
     const be = it.host.closest?.(convSel + ',[data-main-content-body],[data-side-panel-body],.surface-composer-card') || it.anc;
-    const br = be?.getBoundingClientRect?.(), cr = c.getBoundingClientRect?.(), vw = Number(win?.innerWidth) || 0;
+    const br = be?.getBoundingClientRect?.(), cr = c.getBoundingClientRect?.();
+    const vw = Number(win?.innerWidth) || 0, vh = Number(win?.innerHeight) || 0;
     const isT4 = /(?:^|\s)4(?:\s|$)/.test(gA(it.host, 'data-t') || ''), hb = !!(br && br.width > 0);
     const minL = mx(8, (hb ? br.left : 0) + 8), maxR = mn(vw > 0 ? vw - 8 : 9e4, (hb ? br.right : (vw || 9e4)) - 8);
     if (maxR <= minL) return;
+    const canFix = vw > 0 && vh > 0 && isN(hr.top) && hr.top > 0 && !hasFixedCbAncestor(it.host, win);
     const av = rd(mx(200, maxR - minL)), rawW = cr && cr.width > 0 ? cr.width : 0, meta = cfm.get(c);
     const cap = isT4 ? (vw > 0 ? mn(296, mx(0, vw - 32)) : 296) : (vw > 0 ? mn(304, mx(0, vw - 24)) : 304);
     const uw = rawW ? (meta?.mw > 0 && rawW >= meta.mw - 1 ? (meta.t4 !== isT4 ? cap : mx(rawW, meta.uw || cap)) : rawW) : cap;
-    const cw = mn(uw, av), uR = rawW ? cr.left + rawW + mr : hr.right + (isT4 ? 84 : 0), nL = uR - cw;
+    const cw = mn(uw, av), anchorR = hr.right + (isT4 ? 84 : 0);
+    const uR = canFix ? anchorR : (rawW ? cr.left + rawW + mr : anchorR), nL = uR - cw;
     const tL = mx(minL, mn(nL, maxR - cw)), wM = rd(nL - tL);
     cfm.set(c, { mw: av, uw, t4: isT4 });
     s.setProperty('max-width', av + 'px', 'important');
+    if (canFix) {
+      s.setProperty('position', 'fixed', 'important');
+      s.setProperty('top', 'auto', 'important');
+      s.setProperty('left', 'auto', 'important');
+      s.setProperty('right', rd(vw - (tL + cw)) + 'px', 'important');
+      s.setProperty('bottom', mx(12, rd(vh - hr.top + 10)) + 'px', 'important');
+      s.removeProperty?.('margin-right');
+      s.removeProperty?.('--pv-cx');
+      return;
+    }
+    if (s.removeProperty) for (const p of FIT_FIX_PROPS) s.removeProperty(p);
     if (Math.abs(wM) > 1) s.setProperty('margin-right', wM + 'px', 'important');
     else s.removeProperty?.('margin-right');
   };

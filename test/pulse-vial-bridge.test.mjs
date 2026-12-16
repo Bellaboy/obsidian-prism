@@ -2934,3 +2934,63 @@ test('telemetry-popover-layout never renders stray "0" text nodes inside gear bu
     assert.equal(hasDirectZeroText(el), false, `${el.className} must not contain stray "0" text`);
   }
 });
+
+test('fitCardPopup promotes open card to viewport-fixed coordinates to escape ancestor overflow clipping and falls back under backdrop-filter', () => {
+  const skinMod = require(path.join(ROOT_DIR, 'vendor', 'pulse-dashboard', 'capsule-skin.js'));
+  const env = createPulseMockEnv();
+  const { doc, win } = env;
+  win.innerWidth = 1600;
+  win.innerHeight = 867;
+  win.getComputedStyle = (el) => ({
+    transform: 'none',
+    filter: 'none',
+    backdropFilter: el?.getAttribute?.('data-testid') === 'side-question-panel' ? 'blur(16px)' : 'none',
+    perspective: 'none',
+    contain: el?.className === 'surface-composer-card' ? 'style' : 'none',
+  });
+
+  const conv = doc.createElement('div');
+  conv.setAttribute('data-testid', 'conversation-view');
+  conv.getBoundingClientRect = () => ({ left: 257, top: 46, right: 1600, bottom: 867, width: 1343, height: 821 });
+  const compCard = doc.createElement('div');
+  compCard.className = 'surface-composer-card';
+  compCard.getBoundingClientRect = () => ({ left: 544, top: 752, right: 1312, bottom: 851, width: 768, height: 99 });
+  const host = doc.createElement('div');
+  host.getBoundingClientRect = () => ({ left: 973, top: 816, right: 1144, bottom: 840, width: 171, height: 24 });
+  const card = doc.createElement('section');
+  card.hidden = false;
+  card.getBoundingClientRect = () => ({ left: 708, top: 556, right: 1144, bottom: 806, width: 436, height: 250 });
+  card.style.setProperty('--pv-cx', '-64px');
+
+  compCard.appendChild(host);
+  conv.appendChild(compCard);
+  doc.body.appendChild(conv);
+
+  // 1) Normal conversation pane: uses position: fixed with viewport right/bottom and clears stale --pv-cx
+  skinMod.fitCardPopup({ host, anc: compCard }, card, win, '[data-testid="conversation-view"]');
+  assert.equal(card.style.getPropertyValue('position'), 'fixed');
+  assert.equal(card.style.getPropertyValue('right'), '456px');
+  assert.equal(card.style.getPropertyValue('bottom'), '61px');
+  assert.equal(card.style.getPropertyValue('left'), 'auto');
+  assert.equal(card.style.getPropertyValue('top'), 'auto');
+  assert.equal(card.style.getPropertyValue('margin-right'), '');
+  assert.equal(card.style.getPropertyValue('--pv-cx'), '');
+
+  // 2) Closing card clears all fixed positioning properties
+  skinMod.clearCardFit(card);
+  assert.equal(card.style.getPropertyValue('position'), '');
+  assert.equal(card.style.getPropertyValue('right'), '');
+  assert.equal(card.style.getPropertyValue('bottom'), '');
+
+  // 3) Side-question panel ancestor with backdrop-filter falls back cleanly to non-fixed positioning
+  const sidePanel = doc.createElement('div');
+  sidePanel.setAttribute('data-testid', 'side-question-panel');
+  sidePanel.getBoundingClientRect = () => ({ left: 900, top: 100, right: 1560, bottom: 800, width: 660, height: 700 });
+  const sideHost = doc.createElement('div');
+  sideHost.getBoundingClientRect = () => ({ left: 1380, top: 750, right: 1540, bottom: 774, width: 160, height: 24 });
+  sidePanel.appendChild(sideHost);
+  doc.body.appendChild(sidePanel);
+
+  skinMod.fitCardPopup({ host: sideHost, anc: sidePanel }, card, win, '[data-testid="conversation-view"]');
+  assert.equal(card.style.getPropertyValue('position'), '', 'ancestor backdrop-filter must prevent viewport-fixed mismatch');
+});

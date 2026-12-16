@@ -467,8 +467,10 @@ test('Issue #516: ui-runtime.js resets outer scrollTop !== 0 without touching au
   assert.equal(compWrap.getAttribute('data-ag-cs-comp-overflow'), '1', 'tall compWrap must stamp data-ag-cs-comp-overflow="1"');
 
   compWrap.scrollHeight = 140;
+  convView.scrollHeight = 708;
   ctx.window.__agPrism.sync();
-  assert.equal(compWrap.hasAttribute('data-ag-cs-comp-overflow'), false, 'shrunk compWrap must remove data-ag-cs-comp-overflow');
+  assert.equal(compWrap.hasAttribute('data-ag-cs-comp-overflow'), false, 'short compWrap must not receive overflow clip attr on minor transient convView scrollHeight delta');
+  convView.scrollHeight = 700;
 
   compWrap.scrollHeight = 500;
   ctx.window.__agPrism.sync();
