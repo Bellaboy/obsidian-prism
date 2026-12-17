@@ -58,12 +58,6 @@ function createCoreChannelBuilders({ rootDir, pluginVersion, readConfig, bundleC
     const fdRel = 'vendor/omni-viewer/file-delivery-client.js';
     const fdPath = path.join(rootDir, 'vendor', 'omni-viewer', 'file-delivery-client.js');
     const hasFd = fs.existsSync(fdPath);
-    const fmpModelRel = 'vendor/omni-viewer/fast-model-picker-model.js';
-    const fmpModelPath = path.join(rootDir, 'vendor', 'omni-viewer', 'fast-model-picker-model.js');
-    const hasFmpModel = fs.existsSync(fmpModelPath);
-    const fmpRel = 'vendor/omni-viewer/fast-model-picker.js';
-    const fmpPath = path.join(rootDir, 'vendor', 'omni-viewer', 'fast-model-picker.js');
-    const hasFmp = fs.existsSync(fmpPath);
     const baseEntries = [
       ...(fs.existsSync(urlPathPath) ? [{ rel: 'vendor/omni-viewer/omni-url-path.js', fullPath: urlPathPath }] : []),
       ...(fs.existsSync(auxOverlayPath) ? [{ rel: 'vendor/omni-viewer/omni-aux-overlay.js', fullPath: auxOverlayPath }] : []),
@@ -74,8 +68,6 @@ function createCoreChannelBuilders({ rootDir, pluginVersion, readConfig, bundleC
       ...baseEntries,
       ...(hasFdHelp ? [{ rel: fdHelpRel, fullPath: fdHelpPath }] : []),
       ...(hasFd ? [{ rel: fdRel, fullPath: fdPath }] : []),
-      ...(hasFmpModel ? [{ rel: fmpModelRel, fullPath: fmpModelPath }] : []),
-      ...(hasFmp ? [{ rel: fmpRel, fullPath: fmpPath }] : []),
     ];
     const sig = fileEntries.map((f) => `${f.rel}:${getFileSig(f.fullPath)}`).join('|');
     const cachePath = resolveBundleCachePathOption(opts);
@@ -93,8 +85,6 @@ function createCoreChannelBuilders({ rootDir, pluginVersion, readConfig, bundleC
         const parts = [minifySingleSource(rawCombined, { allowMemberProps: true })];
         if (hasFdHelp) parts.push(minifySingleSource(fs.readFileSync(fdHelpPath, 'utf8'), { allowMemberProps: false }));
         if (hasFd) parts.push(minifySingleSource(fs.readFileSync(fdPath, 'utf8'), { allowMemberProps: false }));
-        if (hasFmpModel) parts.push(minifySingleSource(fs.readFileSync(fmpModelPath, 'utf8'), { allowMemberProps: false }));
-        if (hasFmp) parts.push(minifySingleSource(fs.readFileSync(fmpPath, 'utf8'), { allowMemberProps: false }));
         const minCode = parts.join(';\n');
         const codeHash = computeHash(minCode);
         return { minCode, codeHash };
@@ -223,7 +213,7 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
       if (!reused) {
         try { existing?.destroy?.(); } catch {}
         try { window.__agPrismFileDelivery?.destroy?.(); delete window.__agPrismFileDelivery; } catch {}
-        try { window.__agPrismFastModelPicker?.destroy?.(); delete window.__agPrismFastModelPicker; } catch {}
+        try { window.__agPrismFastModelPicker?.destroy?.(); document.getElementById?.('ag-prism-fmp-css')?.remove?.(); delete window.__agPrismFastModelPicker; delete window.__agPrismFastModelPickerFactory; delete window.__agPrismFastModelPickerModel; } catch {}
         ${minCode};
         if (window.__agPrismOmni && typeof window.__agPrismOmni === 'object') {
           window.__agPrismOmni.codeHash = omniHash;
@@ -245,17 +235,6 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
         try { window.__agPrismFileDelivery.sync(cfg); } catch {}
       } else if (window.__agPrismFileDeliveryFactory?.mountFileDeliveryClient) {
         try { window.__agPrismFileDelivery = window.__agPrismFileDeliveryFactory.mountFileDeliveryClient({ doc: document, root: window, config: cfg }); } catch {}
-      }
-      if (window.__agPrismFastModelPicker && window.__agPrismFastModelPicker.getStatus?.()?.status === 'destroyed') {
-        try { delete window.__agPrismFastModelPicker; } catch {}
-      }
-      if (window.__agPrismFastModelPicker && typeof window.__agPrismFastModelPicker.sync === 'function') {
-        try { window.__agPrismFastModelPicker.sync(cfg); } catch {}
-      } else if (window.__agPrismFastModelPickerFactory?.mountFastModelPicker) {
-        try {
-          window.__agPrismFastModelPicker = window.__agPrismFastModelPickerFactory.mountFastModelPicker({ doc: document, root: window });
-          window.__agPrismFastModelPicker.sync(cfg);
-        } catch {}
       }
     };
     if (document.documentElement) {

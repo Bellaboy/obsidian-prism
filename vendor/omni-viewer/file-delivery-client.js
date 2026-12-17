@@ -283,7 +283,7 @@
 
     function extractLocalTarget(rawEl) {
       const el = rawEl && rawEl.nodeType === 1 ? rawEl : rawEl?.parentElement;
-      if (!el || el.closest?.('[data-testid="agent-input-box"], [contenteditable="true"], .ag-fd-menu, .ag-prism-dock-panel, .ag-omni-menu, .ag-fmp-menu, [data-omni-ignore], aside, nav, [role="navigation"], [role="tablist"], [data-testid*="sidebar" i]:not([data-testid="sidebar-split"]), [data-testid*="conversation-list" i], [data-testid*="history" i]')) {
+      if (!el || el.closest?.('[data-testid="agent-input-box"], [contenteditable="true"], .ag-fd-menu, .ag-prism-dock-panel, .ag-omni-menu, [data-omni-ignore], aside, nav, [role="navigation"], [role="tablist"], [data-testid*="sidebar" i]:not([data-testid="sidebar-split"]), [data-testid*="conversation-list" i], [data-testid*="history" i]')) {
         return null;
       }
       const fdCard = el.closest?.('.ag-fd-card');
